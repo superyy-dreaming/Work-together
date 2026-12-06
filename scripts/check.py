@@ -14,11 +14,11 @@ from scripts.common import ROOT
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--suite", choices=("baseline", "regressions", "tooling", "all"),
+    parser.add_argument("--suite", choices=("baseline", "regressions", "reliability", "tooling", "all"),
                         default="all")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
-    groups = ("baseline", "regressions", "tooling") if args.suite == "all" else (args.suite,)
+    groups = ("baseline", "regressions", "reliability", "tooling") if args.suite == "all" else (args.suite,)
     suite = unittest.TestSuite()
     empty_groups = []
     for group in groups:

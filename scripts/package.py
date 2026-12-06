@@ -17,7 +17,9 @@ STATIC_SUFFIXES = {".css", ".js", ".html", ".svg", ".png", ".webp", ".ico", ".wo
 
 
 def source_files(root: Path) -> list:
-    files = [root / "app/server.py"]
+    files = [path for path in (root / "app").glob("*.py") if not path.name.startswith(".")]
+    if root / "app/server.py" not in files:
+        raise ValueError("缺少应用入口 server.py")
     static = root / "app/static"
     if static.is_symlink():
         raise ValueError("静态目录不可为符号链接")
@@ -28,7 +30,7 @@ def source_files(root: Path) -> list:
             if path.is_file():
                 if path.name.startswith("._") or path.name == ".DS_Store":
                     continue
-                if path.suffix not in STATIC_SUFFIXES or any(
+                if (path.suffix not in STATIC_SUFFIXES and path.name != "LICENSE.txt") or any(
                     part.startswith(".") for part in path.relative_to(static).parts
                 ):
                     raise ValueError(f"资源不在发布白名单：{path.name}")
@@ -49,6 +51,8 @@ def main() -> int:
         if result.returncode:
             print("发布被阻断：全部回归尚未通过", file=sys.stderr)
             return 1
+        if subprocess.run([sys.executable, str(ROOT / "scripts/check_frontend.py")], cwd=ROOT).returncode:
+            return 1
     try:
         commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT,
                                          text=True).strip()
@@ -59,6 +63,8 @@ def main() -> int:
         manifest = {
             "commit": commit, "dirty": dirty, "baseline_snapshot": args.baseline_snapshot,
             "deployable": not args.baseline_snapshot,
+            "node_compatibility": "requires_per_node_verification",
+            "production_approved": False,
             "files": {str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest()
                       for path in files},
         }

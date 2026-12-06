@@ -1,0 +1,177 @@
+import { h, icon, button, badge, heading, taskRows, empty, activity, field, accountLabel, dateText, modeNames, statusNames } from './ui.js';
+
+function metric(label, value, iconName, suffix) {
+  return h('div', { class: 'metric' }, h('div', { class: 'metric-label' }, icon(iconName), label),
+    h('div', { class: 'metric-value' }, h('strong', { class: typeof value === 'number' ? '' : 'metric-unknown' }, value), h('span', {}, suffix)));
+}
+export function disconnected() {
+  return h('div', {},
+    h('div', { class: 'summary', 'aria-label': '尚未连接的统计' },
+      metric('待领取', '未连接', 'checklist', ''), metric('执行中', '未连接', 'clock', ''),
+      metric('待验收', '未连接', 'check', ''), metric('接入账号', '未连接', 'people', '')),
+    h('section', { class: 'surface empty welcome' }, icon('link'),
+      h('h2', {}, '连接后，团队任务尽在眼前'),
+      h('p', {}, '查看任务进展、验收产物，或为团队接入新的执行账号。'),
+      button('连接工作空间', 'connect', { class: 'button button-primary' }, 'link'),
+      h('div', { class: 'welcome-steps' },
+        h('span', {}, icon('checklist'), '发布与追踪任务'),
+        h('span', {}, icon('people'), '管理执行账号'),
+        h('span', {}, icon('check'), '核对并验收结果'))));
+}
+export function overview(model) {
+  const active = model.nodes.filter((node) => node.accept_on).length;
+  const summary = h('div', { class: 'summary', 'aria-label': '全部任务统计' },
+    metric('待领取', model.summary.queued, 'checklist', '项任务'),
+    metric('执行中', model.summary.running, 'clock', '项任务'),
+    metric('待验收', model.summary.pending_acceptance, 'check', '项结果'),
+    metric('接入账号', model.nodes.length, 'people', `${active} 个开启接单`));
+  const attention = model.summary.needs_review ? h('div', { class: 'attention' }, icon('alert'),
+    h('div', { class: 'attention-copy' }, h('strong', {}, `${model.summary.needs_review} 项历史执行需要核对`),
+      h('p', {}, '缺少可追溯的执行记录，不能据此判定失败或重新派发。')),
+    button('查看执行中任务', 'filter', { class: 'text-button', 'data-status': 'running' }, 'arrow-right')) : null;
+  const section = (title, status, noTitle, noDescription) => h('section', {},
+    heading(title, model.summary[status], button('查看全部', 'filter', { class: 'text-button', 'data-status': status }, 'arrow-right')),
+    h('div', { class: 'surface' }, taskRows(model.focus[status], noTitle, noDescription)));
+  const accounts = h('section', {},
+    heading('执行账号', null, button('管理', 'view', { class: 'text-button', 'data-view': 'accounts' }, 'arrow-right')),
+    h('div', { class: 'surface' }, model.nodes.length ? model.nodes.slice(0, 5).map((node) =>
+      h('div', { class: 'account-compact' }, h('span', { class: 'avatar' }, node.account.slice(0, 1)),
+        h('div', { class: 'account-info' }, h('div', { class: 'account-name' }, node.account),
+          h('p', { class: 'muted' }, modeNames[node.mode] || '模式未确认')),
+        h('span', { class: 'account-availability' }, !node.accept_on ? '已暂停' : node.running_count ? '执行中' : node.untracked_count ? '待核对' : '可接单')))
+      : empty('还没有执行账号', '在接入与设置中添加账号。', 'people')),
+    h('p', { class: 'side-caption' }, '暂停接单只影响新任务，已领取任务继续执行。'));
+  return h('div', {}, summary, attention,
+    h('div', { class: 'overview-grid' },
+      h('div', { class: 'overview-main' },
+        section('等待你验收', 'pending_acceptance', '暂无待验收结果', '账号提交结果后，你可以在这里核对产物。'),
+        section('正在进行', 'running', '当前没有执行中的任务', '已领取的任务会显示在这里。'),
+        section('待领取队列', 'queued', '队列已处理完毕', '发布新的任务，让可用账号继续协作。')),
+      h('aside', { class: 'overview-side' }, accounts,
+        h('section', {}, heading('最近动态', null), activity(model.events)))));
+}
+
+function taskTable(data, selectedId) {
+  if (!data.tasks.length) return h('div', { class: 'surface' }, empty('没有找到匹配的任务', '试试调整搜索词或清除筛选条件。'));
+  return h('div', { class: 'surface' }, h('table', { class: 'table', 'aria-label': '任务列表' },
+    h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, '任务'), h('th', { scope: 'col' }, '状态'),
+      h('th', { scope: 'col', class: 'optional-column' }, '指定账号'), h('th', { scope: 'col', class: 'optional-column' }, '更新时间'))),
+    h('tbody', {}, data.tasks.map((task) => h('tr', { class: selectedId === task.id ? 'selected' : '' },
+      h('td', {}, button(task.title || '未命名任务', 'detail', { class: 'task-title', 'data-id': task.id }),
+        task.needs_review ? h('div', { class: 'small' }, '历史执行待核对') : null),
+      h('td', {}, badge(task.status)),
+      h('td', { class: 'optional-column' }, accountLabel(task.assignee)),
+      h('td', { class: 'optional-column' }, dateText(task.updated, true)))))));
+}
+export function detail(data, busy) {
+  if (!data) return null;
+  const task = data.task;
+  const entries = [['指定账号', accountLabel(task.assignee)], ['实际执行', task.executor ? accountLabel(task.executor) : '尚无执行记录'],
+    ['发布时间', dateText(task.created)], ['最后更新', dateText(task.updated)], ['任务 ID', task.id]];
+  return h('aside', { class: 'detail-pane', 'aria-label': '任务详情' },
+    h('div', { class: 'detail-heading' }, button('返回列表', 'close-detail', { class: 'text-button' }, 'arrow-left'),
+      h('span', { class: 'muted' }, '任务详情')),
+    h('div', { class: 'detail-body' }, badge(task.status), h('h2', { id: 'detail-title', tabindex: '-1' }, task.title),
+      h('dl', { class: 'detail-meta' }, entries.map(([term, definition]) => [h('dt', {}, term), h('dd', {}, definition)])),
+      task.needs_review ? h('p', { class: 'warning-copy' }, '该任务来自旧版本，没有领取归属证据。请先核对执行端状态，平台不会自动重派。') : null,
+      h('section', { class: 'detail-section' }, h('h3', {}, '任务要求'), h('div', { class: 'prose' }, task.details || '未填写任务要求')),
+      h('section', { class: 'detail-section' }, h('h3', {}, '执行结果'),
+        h('div', { class: 'prose' }, task.result || (task.status === 'queued' ? '等待账号领取并执行。' : '尚未回传结果。'))),
+      h('section', { class: 'detail-section' }, h('h3', {}, '执行记录'),
+        data.executions.map((execution) => h('p', { class: 'side-caption' }, `第 ${execution.epoch} 次执行 · ${accountLabel(execution.executor)} · ${dateText(execution.claimed, true)}`)),
+        activity(data.events))),
+    task.status === 'pending_acceptance' ? h('div', { class: 'detail-actions' },
+      button(busy.has(`accept:${task.id}`) ? '正在验收…' : '验收通过', 'accept',
+        { class: 'button button-primary', 'data-id': task.id, disabled: busy.has(`accept:${task.id}`) }, 'check'),
+      h('p', { class: 'field-help' }, '请先核对上方产物是否满足任务要求。')) : null);
+}
+export function tasks(state) {
+  const filters = state.filters;
+  const search = h('form', { id: 'search-form', class: 'filter-bar' },
+    h('div', { class: 'search-field' }, h('label', { for: 'task-search' }, '搜索任务标题'), icon('search'),
+      h('input', { id: 'task-search', name: 'q', type: 'search', value: filters.draft, placeholder: '搜索任务标题', maxlength: 160 })),
+    h('div', { class: 'filter-field' }, h('label', { for: 'status-filter' }, '任务状态'),
+    h('select', { id: 'status-filter', name: 'status', 'aria-label': '任务状态' },
+      h('option', { value: '' }, '全部状态'), Object.entries(statusNames).map(([value, label]) => h('option', { value, selected: filters.status === value }, label)))),
+    h('div', { class: 'filter-field' }, h('label', { for: 'account-filter' }, '指定账号'),
+    h('select', { id: 'account-filter', name: 'assignee', 'aria-label': '指定账号' },
+      h('option', { value: '' }, '全部账号'), state.model.nodes.map((node) => h('option', { value: node.account, selected: filters.assignee === node.account }, node.account)))),
+    h('button', { id: 'filter-submit', class: 'button', type: 'submit' }, '筛选'));
+  const data = state.taskData;
+  const pagination = data ? h('div', { class: 'pagination' }, h('span', {}, `共 ${data.total} 项任务`,
+    filters.q || filters.status || filters.assignee ? ' · 已筛选' : ''),
+    h('div', { class: 'pagination-controls' },
+      button('清除筛选', 'clear-filters', { class: 'text-button', disabled: !filters.q && !filters.status && !filters.assignee }),
+      button('上一页', 'page', { class: 'button button-small', 'data-delta': '-1', disabled: data.page <= 1 || state.listLoading }),
+      h('span', {}, `${data.page} / ${Math.max(1, Math.ceil(data.total / data.limit))}`),
+      button('下一页', 'page', { class: 'button button-small', 'data-delta': '1', disabled: data.page * data.limit >= data.total || state.listLoading }))) : null;
+  return h('div', { class: `workspace${state.detail ? ' has-detail' : ''}` },
+    h('div', { class: 'task-list-pane', 'aria-busy': state.listLoading ? 'true' : 'false' }, search,
+      state.listLoading ? h('p', { class: 'side-caption' }, '正在更新任务列表…') : null,
+      data ? taskTable(data, state.detail?.task.id) : h('div', { class: 'surface' }, empty('正在读取任务', '稍后将显示任务列表。')),
+      pagination),
+    detail(state.detail, state.busy));
+}
+
+export function accounts(model, busy) {
+  const usage = new Map(model.usage.map((item) => [item.account, item]));
+  if (!model.nodes.length) return h('div', { class: 'surface' }, empty('还没有接入账号', '先接入一个提醒模式账号，完成授权与联调。', 'people',
+    button('接入账号', 'view', { 'data-view': 'settings', class: 'button button-primary' })));
+  return h('section', {},
+    h('div', { class: 'surface' }, h('table', { class: 'table account-table', 'aria-label': '执行账号与用量' },
+      h('thead', {}, h('tr', {}, ['账号', '接单状态', '执行占用', '用量', '操作'].map((title, index) =>
+        h('th', { scope: 'col', class: index === 2 ? 'optional-column' : '' }, title)))),
+      h('tbody', {}, model.nodes.map((node) => {
+        const value = usage.get(node.account);
+        const known = value && typeof value.pct === 'number' && value.pct >= 0 && value.pct <= 100;
+        return h('tr', {},
+          h('td', {}, h('div', { class: 'account-name' }, node.account), h('div', { class: 'small' }, modeNames[node.mode] || '模式未确认')),
+          h('td', { 'data-label': '接单' }, h('span', { class: 'badge' }, node.accept_on ? '接单开启' : '已暂停')),
+          h('td', { class: 'optional-column', 'data-label': '执行' }, node.untracked_count ? '历史执行待核对' : node.running_count ? `${node.running_count} 项执行中` : '当前无执行'),
+          h('td', { 'data-label': '用量' }, h('span', { class: 'usage-value' }, known ? `${value.pct}%` : '未上报'),
+            h('span', { class: 'usage-caption' }, value ? `${value.source === 'node' ? '节点上报' : value.source === 'manual' ? '人工上报' : '来源未确认'} · ${dateText(value.reported, true)}` : '暂无可核验的用量数据'),
+            value ? h('span', { class: 'usage-caption' }, `重置：${dateText(value.reset_at)}`) : null),
+          h('td', {}, button(busy.has(`toggle:${node.account}`) ? '正在更新…' : node.accept_on ? '暂停接单' : '恢复接单', 'toggle',
+            { class: 'button button-small', 'data-account': node.account, 'data-enabled': node.accept_on ? '0' : '1', disabled: busy.has(`toggle:${node.account}`) })));
+      })))),
+    h('p', { class: 'side-caption' }, '用量是上次上报值，不代表实时余额。暂停仅阻止新领取，不取消正在执行的任务。'));
+}
+
+export function settings(state) {
+  const create = h('section', { class: 'surface panel-body' }, h('h2', {}, '接入一个执行账号'),
+    h('p', { class: 'muted' }, '先验证授权与领取回传，再开启自主执行。'),
+    h('form', { id: 'node-form' },
+      field('账号名称', h('input', { id: 'node-account', name: 'account', maxlength: 128, required: true, value: state.nodeDraft.account, placeholder: '例如：team@example.com' })),
+      field('执行模式', h('select', { id: 'node-mode', name: 'mode' },
+        h('option', { value: 'reminder', selected: state.nodeDraft.mode === 'reminder' }, '提醒模式'),
+        h('option', { value: 'autonomous', selected: state.nodeDraft.mode === 'autonomous' }, '自主执行（已验证授权）')),
+      '此选项记录模式，不会自动安装 hook 或改变 Muse 的授权。'),
+      state.nodeError ? h('p', { class: 'field-error', role: 'alert' }, state.nodeError) : null,
+      h('button', { type: 'submit', class: 'button button-primary', disabled: state.busy.has('node-create') },
+        icon('plus'), state.busy.has('node-create') ? '正在接入…' : '创建接入配置')),
+    h('ol', { class: 'instruction-list' }, h('li', {}, '核对公司账号归属与执行边界。'), h('li', {}, '先完成一次测试任务的领取、回传与验收。'),
+      h('li', {}, '自主模式正常运行必须零批准卡、零主人介入。')));
+  const credentials = state.credentials;
+  const credentialField = (label, name, value) => field(label,
+    h('div', { class: 'inline-field', id: `${name}-group` },
+      h('input', { id: `${name}-value`, type: state.revealed ? 'text' : 'password', value, readOnly: true, 'aria-label': label, autocomplete: 'off' }),
+      button('复制', 'copy', { class: 'button button-small', 'data-field': name, 'aria-label': `复制${label}` }, 'copy')));
+  const existing = h('section', { class: 'surface panel-body' }, h('h2', {}, '查看已有配置'),
+    h('p', { class: 'muted' }, '查看不会更换凭据，也不会中断现有节点。'),
+    field('选择账号', h('select', { id: 'credential-account', value: state.selectedAccount },
+      h('option', { value: '' }, '请选择执行账号'), state.model.nodes.map((node) => h('option',
+        { value: node.account, selected: node.account === state.selectedAccount }, node.account)))),
+    button(state.busy.has('credentials') ? '正在读取…' : '查看接入配置', 'credentials',
+      { class: 'button', disabled: !state.selectedAccount || state.busy.has('credentials') }, 'key'),
+    credentials ? h('div', { class: 'credential-box' },
+      h('div', { class: 'section-heading' }, h('h3', { class: 'account-name' }, credentials.account),
+        button(state.revealed ? '隐藏凭据' : '显示凭据', 'reveal', { class: 'text-button' })),
+      credentialField('轮询地址', 'poll', new URL(credentials.poll_url, location.origin).href),
+      credentialField('轮询句柄', 'handle', credentials.poll_handle),
+      credentialField('执行令牌', 'token', credentials.exec_token),
+      h('p', { class: 'field-help' }, '以上地址属于当前平台。仅在受信任的账号中配置，勿将令牌放进任务正文或日志。'),
+      h('div', { class: 'credential-actions' }, h('span', { class: 'muted' }, `凭据版本 ${credentials.credential_version}`),
+        button('轮换凭据', 'rotate', { class: 'text-button text-danger' })))
+      : h('p', { class: 'side-caption' }, '凭据仅在当前页面显示，离开此页后清除。'));
+  return h('div', { class: 'settings-grid' }, create, existing);
+}

@@ -1,59 +1,46 @@
-# 测试方法与发布门槛
+# 测试与发布门槛
 
-## 隔离方式
-
-每个 HTTP 测试有独立临时 SQLite 文件、随机管理员令牌、随机句柄和 `127.0.0.1` 随机端口。通过标准库 HTTP 客户端发请求，不触及生产。导入应用前显式设置四项环境变量，导入结束恢复调用者环境；不会使用继承的生产配置。
-
-测试加载的是原始 `app/server.py`。为避免 3.13 连接析构告警和连接生命周期不确定，HTTP fixture 在请求结束的原线程关闭该请求创建的连接；不改 SQL、事务顺序、鉴权与响应。真实开发启动器保留原连接行为。本轮不把连接生命周期问题计作已修复。
-
-`unittest` 实现夹具和断言，不需要测试框架依赖。没有 pytest、前端打包或 lint 配置，因此不声称这些检查通过。
-
-## 基线组
-
-1. 管理员接口拒绝缺失、无效和执行节点 token。
-2. 执行接口拒绝无效 token。
-3. 发布、轮询、领取、完成、管理员验收完整链路。
-4. 暂停阻止轮询返回任务，恢复后重新可见。
-5. 指定账号筛选和全局句柄领取公共任务。
-6. 顺序重复领取返回 `already_claimed:true`。
-7. 用量上报与查看现有凭据。
-8. 首页、公开任务定义、404、小写 HTTP(S) 链接拒绝。
-
-基线描述当前工作路径，不证明权限充分、所有 S 级约束都有效或分布式 exactly-once。
-
-## 缺陷组：必须保留真实失败
-
-| ID | 目标不变量 | 原版本实测 |
-|---|---|---|
-| R01 | 暂停后拒绝新的 claim，任务仍 queued | 变成 running |
-| R02 | B 不能领取指定给 A 的任务 | B 领取成功 |
-| R03 | 执行端不能把任务直接设为 accepted | accepted 写入成功 |
-| R04 | 同一完成内容重试返回成功，结果与时间不变 | 第二次 ok:false |
-| R05 | 两个竞争请求最多一个获得执行许可 | 两个 already_claimed:false |
-| R06 | 重复创建账号不隐式轮换凭据 | 句柄、token 均变化 |
-
-R05 使用真实的两个 HTTP 连接、真实 SQLite、原始 handler。仅在无事务保护的 SELECT 读取 queued 后放置 barrier，让两个请求同时进入原本就存在的竞争窗口，不伪造行、rowcount 或响应。如果未来先开启事务，测试不在事务持锁期间等待 barrier；保持“一次授权”断言。未来采用其他查询结构时需检查该调度 seam 仍有效，补充自然并发压力测试属于第一期验收。
-
-当前缺陷组退出 1 属于准确发现缺陷，**不是测试通过**。不可使用 `expectedFailure`、`skip`、`|| true` 或只跑 baseline 来获得可发布结论。
-
-## 准备工具组
-
-验证配置隔离与环境恢复、重复播种保留数据、符号链接和无标记目录保护、运行中不允许重建、开发目录外文件保留、WAL 已提交内容进入备份而未提交内容不进入、恢复逻辑摘要一致、拒绝覆盖源和目标、打包白名单和符号链接拒绝。
-
-## 兼容与剩余验证
+每项 HTTP 测试使用独立临时 SQLite、随机凭据和回环随机端口。加载前显式覆盖 `MVP_DB / EXEC_TOKEN / POLL_HANDLE / PORT / LEGACY_ACCOUNT`，加载后恢复调用者环境。测试直接使用真实 handler，连接由应用自身在事务结束时关闭，不再通过夹具替应用补关连接。
 
 ```sh
-python3 scripts/check.py --suite baseline
-python3 scripts/check.py --suite tooling
-python3 scripts/check.py --suite regressions
-python3.10 scripts/check.py
+python3 scripts/check.py --report .local/reports/result.json
+/opt/homebrew/bin/python3.10 scripts/check.py
+python3 scripts/check_frontend.py
 ```
 
-正式发布应使用 3.10 环境和开发环境各跑一次全部测试，退出均为 0，且没有意外 skip。检查所有 Python 文件语法。本轮本地 3.10 运行不代替服务器 3.10.12 的真实冒烟。
+`check.py` 可用 `--suite baseline|regressions|reliability|tooling`；默认全部执行，拒绝空组、skip 和 expectedFailure。Node.js 仅用于显式 ES module 语法检查，服务器仍为纯 Python。
 
-以下不在本轮实测范围：真实 Muse hook、零批准卡、用量真实性、生产数据库恢复、鉴权方案定型、线上完整链路、控制台新 UI 的视觉验收。未来按阶段补证据。
+| 组 | 范围 |
+|---|---|
+| baseline | 8 项原接口鉴权、发布/轮询/领取/回传/验收、暂停轮询及公开资源 |
+| regressions | 6 项原缺陷断言，全部必须通过 |
+| reliability | 跨身份回传/恢复拒绝、自然并发、单槽、重启恢复、完成重试、代次检查、轮换、全量统计/分页、输入与旧库升级 |
+| tooling | 环境隔离、样例保留、重建边界、WAL 快照、恢复摘要和打包边界 |
 
-官方参考：
+R01–R06 原版失败证据保留在 [准备交付](delivery.md)。原测试断言不反转、不放宽。R05 的调度 seam 仅在无事务保护的 SELECT 后等待；新实现已开启 `BEGIN IMMEDIATE`，另以 8 个不同节点抢同一任务、同一节点抢两任务的真实 HTTP 并发覆盖事务不变量。
 
-- <https://docs.python.org/3.10/library/unittest.html>
-- <https://docs.python.org/3.10/library/sqlite3.html>
+## 候选包验证
+
+干净提交后：
+
+```sh
+python3 scripts/package.py
+python3 scripts/verify_package.py .local/releases/填入生成的文件名.tar.gz
+/opt/homebrew/bin/python3.10 scripts/verify_package.py .local/releases/填入生成的文件名.tar.gz
+```
+
+验包器拒绝链接、越界路径、未知文件、重复条目和错误哈希；写入新的临时目录，显式配置随机凭据与测试库，检查所有静态资源，再运行发布、领取、两次相同回传和验收。它不访问生产，也不会把合成数据写入现有开发库。`production_approved:false` 明确表示不能据此声称生产已获准发布。
+
+## 页面验收
+
+使用真实开发服务器，按 375、768、1024、1440 **CSS px** 检查；不能把窗口物理像素直接当 CSS 尺寸。检查未连接、错误令牌、空搜索、正常列表、详情返回、发布、验收、暂停/恢复、遮蔽凭据、轮换取消、键盘焦点、长账号、页面无横向溢出与控制台新增错误。
+
+固定浅色内部工具，不假称已验证独立深色主题。`prefers-reduced-motion` 下关闭 dialog 动画。页面按钮最小 44px；真实视觉与 DOM 尺寸证据见 [本轮交付](delivery-console.md)。
+
+可复用经验：无 `package.json` 的浏览器 ES modules 不依赖 `node --check 文件.js` 的自动模块识别，统一通过 `node --input-type=module --check` 的 stdin 检查。语法通过仍不替代浏览器运行验收。
+
+## 不在本地测试证明范围内
+
+真实 Muse hook、零批准卡、外部副作用 exactly-once、安全停止与重派、用量真实性、生产数据恢复、服务器 3.10.12 全链路均需独立证据。本机 3.10.17 与 3.13.3 通过不等于生产验证完成。
+
+官方依据：Python 标准库 `unittest`、`sqlite3.Connection.backup` 和 SQLite Online Backup API；没有 pytest、npm 构建或外部 lint，因此不声称这些检查通过。

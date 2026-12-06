@@ -1,81 +1,62 @@
-# 当前接口契约与演进边界
+# 本地新版本接口契约
 
-基于 `docs/source/production-baseline.json` 的原始源码。下表是**当前事实**，不是安全正确性承诺。时间戳为 Unix 秒浮点数，JSON 请求默认空对象；当前解析和类型校验宽松，异常输入的稳定错误协议尚未建立。
+本文件对应仓库新实现。生产仍使用 [原版契约](source/api-contract-baseline.md)，不能把本地改动当作线上事实。时间戳均为 Unix 秒；浏览器按用户系统时区展示。
 
-## 调用方与凭据
+## 身份与兼容边界
 
-| 类型 | 当前机制 | 限制 |
+- 管理员：`Authorization: Bearer <EXEC_TOKEN>`，保留旧全局执行用途以兼容当前路径。双用途是已知过渡限制。
+- 普通节点：`Authorization: Bearer <nodes.token>`，解析为唯一账号；执行、回传、用量均核对身份。
+- 轮询：`/poll/<handle>` 是能力凭据，响应仍含任务标题和正文，不是公开地址。无缓存，应用访问日志不记录句柄；nginx 日志脱敏另行实施。
+- 旧全局执行身份：显式 `LEGACY_ACCOUNT`，空值记为 `__legacy_global__`。不自动映射为 Yara。未映射身份仅能领取公共池任务，用量必须明确账号。它不与其他节点自动合并槽位，因此生产升级前必须核对真实映射。
+
+保留原请求路径及成功字段；新增字段可被旧节点忽略。以下错误行为已经改变，必须联调：暂停/占用/非本人领取拒绝，执行端不能直接验收，历史无归属执行不能直接回传，重复创建返回 409，非法输入返回结构化错误。
+
+## 请求与响应
+
+POST 要求 JSON 对象，正文最多 512 KiB；非 JSON 415，格式/字段无效 400，过大 413。错误为 `{"error":"可读说明","code":"稳定错误码"}`，常见状态是 401 身份无效、403 非本人操作、404 不存在、409 状态冲突、503 数据库暂不可用。503 或网络中断不证明操作未发生，需查询/幂等重试。
+
+| 接口 | 调用方和字段 | 响应与状态语义 |
 |---|---|---|
-| 管理员 | `Authorization: Bearer <EXEC_TOKEN>` | 全局 token，也能调用执行接口 |
-| 普通节点 | `Authorization: Bearer <nodes.token>` | 当前只校验存在，不绑定执行者 |
-| 轮询 | `/poll/<handle>` 的句柄 | 属于能力凭据，会泄露 title/details，不能作为公开 URL |
-| 旧全局节点 | 环境 `POLL_HANDLE` + 全局 token | 保留兼容；真实账号映射尚待与卢贝核对 |
+| `GET /`、`/static/*` | 公开 | HTML/静态资源；只读类型白名单与目录边界，不暴露数据库和配置 |
+| `GET /api/task-definition` | 公开 | 原 `task_types,fields,constraints`；文本边界说明 |
+| `GET /poll/<handle>` | 句柄 | 原 `has_task,poll_interval`；有任务时 `dispatch_id,title,details`；暂停或占用返回 false，不修改任务；interval 仍 30 |
+| `GET /api/status` | 管理员 | 保留 `tasks` 最近 50、`nodes`、`usage`；新增全量 `summary`、按状态各 5 条 `focus`、最近 8 条 `events`、`updated_at,legacy_mapped` |
+| `GET /api/tasks` | 管理员；`q,status,assignee,page,limit` | `tasks,total,page,limit`；标题字面搜索，page 1–100000，limit 1–100；按创建时间/ID 倒序 |
+| `GET /api/tasks/<id>` | 管理员 | `task,executions,events`，不存在 404 |
+| `POST /api/tasks` | 管理员；`title,details,assignee?` | 原 `id,dispatch_id,status:queued`；标题 1–160、正文 1–50000 字符，拒绝正文中的 HTTP(S)/www 链接；不执行任何任务正文 |
+| `POST /api/tasks/claim` | 节点/旧全局；`dispatch_id` | 原 `already_claimed,id,title,details`，新增 `attempt_id,epoch,executor`；同身份重复返回原记录和当前 `status` |
+| `POST /api/tasks/finish` | 领取者；`dispatch_id,result,status?,attempt_id?,epoch?` | `{"ok":true}`；只允许 pending_acceptance，结果最多 200000 字符；可选代次字段若提供必须吻合 |
+| `POST /api/tasks/accept` | 管理员；`id` | 仅待验收→已验收；重复已验收幂等成功；其他状态 409 |
+| `GET /api/nodes/<编码账号>` | 管理员 | 原 `account,poll_handle,exec_token`；新增/统一 `poll_url,credential_version,install_instruction,step1,step2`，不修改凭据 |
+| `POST /api/nodes` | 管理员；`account,mode?` | 相同配置字段；只创建，已有账号 409；mode 默认 reminder，可选 autonomous/unknown |
+| `POST /api/nodes/rotate` | 管理员；`account,credential_version,confirm:true` | 返回新配置、版本加一；缺确认 400、版本变化或执行中 409；旧 token/句柄立即失效 |
+| `POST /api/nodes/toggle` | 管理员；`account,accept_on` | `{"ok":true}`，0/1 或布尔；既有执行可恢复领取及完成，不能新领；账号不存在 404 |
+| `POST /api/usage` | 节点/管理员；`pct,account?,reset_at?` | `{"ok":true}`；节点仅自己，管理员可指定；pct 有限数值 0–100；写入服务端时间和来源 node/manual |
 
-公共响应：大多成功为 HTTP 200；鉴权失败 `401 {"error":"unauthorized"}`；未知路由 404。不能只看 HTTP 200，`ok:false` 仍表示操作未生效。
+`mode` 是接入台账，不安装 hook，也不改变 Muse 授权。来源 `node` 仅表示节点提交，不能据此认定是官方自动采集。历史 usage 来源为 unknown。
 
-## 现有接口
-
-| 请求 | 调用方/请求字段 | 正常响应 | 写入与异常 |
-|---|---|---|---|
-| `GET /` | 公开 | HTML | 内联 CSS/JS，部分接入文案硬编码生产域名 |
-| `GET /api/task-definition` | 公开 | `task_types,fields,constraints` | 文案宣称无附件、链接、命令；服务端未完整实现 |
-| `GET /poll/<handle>` | 句柄 | `has_task,poll_interval`；有任务额外 `dispatch_id,title,details` | 先筛 queued 与指定账号/公共池；paused 返回 false；未知句柄 404；固定间隔 30；不写领取状态、无缓存头 |
-| `GET /api/status` | 管理员 | `{tasks:[],usage:[],nodes:[]}` | tasks 最近 50 条，非全量；nodes 不含凭据；无分页和全量统计 |
-| `GET /api/nodes/<URL编码账号>` | 管理员 | `account,poll_handle,exec_token` | 404 unknown account；读取现有明文凭据 |
-| `POST /api/tasks` | 管理员；`title,details,assignee` | `id,dispatch_id,status:"queued"` | 小写 `http://`、`https://` 拒绝 400；其他任务约束未充分校验 |
-| `POST /api/tasks/claim` | 节点/管理员；`dispatch_id` | 首次 `already_claimed:false,id,title,details` | queued→running；未知派发 404；竞争下未检查 UPDATE rowcount |
-| 同上重试 | 同上 | `already_claimed:true,id,status` | 无任务内容、无执行者，不证明该调用方拥有本次执行 |
-| `POST /api/tasks/finish` | 节点/管理员；`dispatch_id,result,status?` | `{ok:boolean}` | 仅更新 running；status 默认 pending_acceptance，但任意字符串可写；未知/重复为 ok:false |
-| `POST /api/tasks/accept` | 管理员；`id` | `{ok:boolean}` | pending_acceptance→accepted；未知/重复为 false |
-| `POST /api/nodes` | 管理员；`account` | `account,poll_handle,exec_token,poll_url,install_instruction,step1,step2` | 新增或**直接轮换已有凭据**；空账号 400；既有 accept_on 保留 |
-| `POST /api/nodes/toggle` | 管理员；`account,accept_on` | `{ok:boolean}` | 按 truthiness 转 1/0；仅控制轮询，不阻止直接 claim |
-| `POST /api/usage` | 节点/管理员；`account,pct,reset_at` | `{ok:true}` | 任意 account 可写；account 默认 yara；reported 为服务端时间，无范围/来源校验 |
-
-示例只使用测试占位符，不包含真实凭据：
-
-```json
-{"dispatch_id":"fixture-dispatch","result":"## 摘要\n测试内容"}
-```
-
-成功完成返回 `{"ok":true}`；不能把它解释为已验收。
-
-## 数据与状态
-
-当前四张表：
-
-- `tasks(id,title,details,assignee,status,dispatch_id,result,created,updated)`：没有实际执行者、attempt、幂等摘要、心跳。
-- `nodes(account,handle,token,accept_on,created)`：账号主键，handle 唯一；无模式/槽位字段。
-- `usage(account,pct,reset_at,reported)`：账号主键；无来源和“未知”的结构化状态。
-- `node(account,accept_on,weekly_limit,taken_week,busy)`：遗留表；当前 handler 未使用，不能在 UI 宣称这些约束已生效。
-
-正常意图：
+## 状态与事务
 
 ```text
-queued --claim--> running --finish--> pending_acceptance --admin accept--> accepted
+queued → [claim] running → [finish] pending_acceptance → [admin accept] accepted
 ```
 
-实际实现可被 `finish.status` 破坏。没有失败、取消、重派接口，不能把这些当作已有能力。
+claim 在 `BEGIN IMMEDIATE` 中检查指定账号、暂停、执行占用并创建唯一执行记录；部分唯一索引限制每执行者一个 running。相同身份重试恢复同一 attempt，其他身份不能获取恢复内容。`already_claimed:true` 不是新的执行许可；节点须按 attempt 持久化去重，平台不承诺模型只被唤醒一次或任意副作用 exactly-once。
 
-## 第一期目标契约（待实现）
+finish 在同一事务内核对执行者、可选代次、任务 running，再保存结果与 SHA-256 摘要。重复的相同结果成功且不更改任务时间，包括管理员验收之后；不同结果返回 `result_conflict`。完成后释放执行槽，验收是单独的业务阶段。
 
-1. 鉴权返回稳定执行身份；事务内同时核对 assignee、暂停与槽位。暂停和跨账号领取拒绝（403/409），不修改状态。
-2. claim 原子争抢，rowcount 决定是否获准执行。同一身份的重试可恢复同一执行记录；其他身份不能以已领取响应恢复执行。
-3. finish 只允许执行端合法状态，管理员验收独立。相同身份/派发/内容重复回传成功且不改时间；内容不同或旧执行拒绝并给可诊断冲突。
-4. 接入首次创建与轮换拆开。重复创建可返回已有记录或 409，绝不轮换；轮换需独立操作并明确会使旧句柄/凭据失效。
-5. HTTP/状态错误、请求 ID 与审计有稳定契约；输入类型、长度、状态枚举及用量范围统一验证。客户端不能依赖异常栈。
+## 数据升级
 
-## 执行记录、安全重派（先于启用重派）
+保留原 `tasks / nodes / usage / node` 表，新增 `node_settings / executions / events / usage_meta / schema_migrations` 及索引。首次连接在事务中初始化，失败整体回滚。
 
-建议持久化 `task_id, attempt_id, epoch, executor_id, dispatch_id, status, claimed_at, heartbeat_at, finished_at, result_digest`；派发编号唯一，执行者与代次成为写入条件。具体迁移在下一轮评审。
+- 当前 epoch 固定为 1，每个 dispatch 只对应一个 execution。此结构是安全重派的基础，不是完整重派实现。
+- 不凭 assignee 推断历史执行者；旧 running 仍保留原时间和状态，读接口返回 `needs_review:true`。
+- 指定账号存在旧 running 时保守占槽。旧公共池 running 无法归属具体账号，升级前必须由执行端核对，不能仅靠数据库升级解决。
+- 历史回传若缺 execution 返回 `untracked_execution`，不会凭空补授权。应在切换前完成原执行，无法完成时暂停发布并设计受审查的迁移/恢复路径。
+- 原 `node` 表的 weekly_limit 等字段仍未参与调度，不能声称周上限已生效。
 
-控制面负责授权和派发；数据面保存产物；业务面处理完成和验收；观测面记录心跳/用量/日志；清理面按所有权、代次和保留策略处理记录。观测失败不能代替业务失败。
+## 上线前节点验证
 
-超时只增加“执行状态待核对”标记。恢复核对需证明旧执行停止或被隔离，并拒绝旧 epoch 的回传；然后才允许新 attempt。仅生成新 dispatch_id 不能停止旧执行，不能承诺任意副作用 exactly-once。
+每个节点记录：真实账号/模式/凭据类型、明确映射、请求与响应样例（脱敏）、测试任务 ID、重复 claim/finish、暂停、跨账号拒绝、批准卡数和回退配置。新增字段与冲突返回必须逐节点通过。自主模式日常运行要求零批准卡；提醒模式人工确认不计为自主通过。
 
-## 兼容发布
-
-保留 `/poll/<handle>`、claim、finish 路径。阶段性增加可选字段，先验证两个现有节点可忽略字段，再切换要求。旧全局 token 不能被自动假定成 Yara 身份；先完成台账映射，再提供有审计的过渡路径。
-
-每个节点记录：版本、模式、身份映射、试验任务 ID、重复 claim/finish 结果、暂停验证、正常运行批准卡数、可回退配置。没有单节点证据不得全量切换。
-
-“一次性设置可授权，正常运行零批准卡、零主人介入”仅对自主模式验收；提醒模式保留人工确认，不计为自主接入通过。
+下一阶段先做停止核对，再实现多代执行和安全重派。超时或观测缺失只能表示待核对，不能自动释放槽位、写失败或重新派发。

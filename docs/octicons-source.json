@@ -1,0 +1,28 @@
+{
+  "package": "@primer/octicons",
+  "version": "19.43.0",
+  "license": "MIT",
+  "integrity": "sha512-sOFYFCvZm6Nk7SgjfGk801rWIN2XzwsbDrDLzJcQi+YeeFBWMCgEX9OPJc7/9HDYAUF3LeYiAFgXFDWeiPl1kA==",
+  "source": "https://registry.npmjs.org/@primer/octicons/-/octicons-19.43.0.tgz",
+  "icons": [
+    "home",
+    "checklist",
+    "people",
+    "gear",
+    "plus",
+    "sync",
+    "search",
+    "arrow-left",
+    "arrow-right",
+    "chevron-right",
+    "x",
+    "check",
+    "alert",
+    "link",
+    "copy",
+    "key",
+    "sign-out",
+    "three-bars",
+    "clock"
+  ]
+}

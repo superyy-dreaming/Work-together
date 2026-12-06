@@ -1,0 +1,423 @@
+"""业务事务与身份边界；HTTP 和页面不直接拼装业务写入。"""
+from contextlib import contextmanager
+from dataclasses import dataclass
+import hashlib
+import hmac
+import math
+import re
+import secrets
+import sqlite3
+import time
+from typing import Callable, Iterator
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, code: str, message: str):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+
+
+def text(data: dict, key: str, maximum: int, *, optional: bool = False) -> str:
+    value = data.get(key, "")
+    if not isinstance(value, str) or len(value) > maximum:
+        raise ApiError(400, "invalid_field", f"{key} 必须是长度不超过 {maximum} 的文本")
+    if not optional and not value.strip():
+        raise ApiError(400, "required_field", f"请填写 {key}")
+    return value.strip() if key != "result" else value
+
+
+def account_name(data: dict) -> str:
+    value = text(data, "account", 128)
+    if value.startswith("__") or any(ord(char) < 32 for char in value):
+        raise ApiError(400, "invalid_account", "账号名包含保留名称或控制字符")
+    return value
+
+
+@dataclass(frozen=True)
+class Identity:
+    account: str
+    legacy: bool = False
+
+
+TASK_SELECT = """SELECT t.*, e.attempt_id, e.executor, e.claimed AS claimed_at,
+    e.finished AS finished_at, e.epoch, e.state AS execution_state
+    FROM tasks t LEFT JOIN executions e ON e.dispatch_id=t.dispatch_id"""
+
+
+class Service:
+    def __init__(self, connection: Callable[[], sqlite3.Connection], admin_token: str,
+                 poll_handle: str, legacy_account: str = ""):
+        self.connection = connection
+        self.admin_token = admin_token
+        self.poll_handle = poll_handle
+        self.legacy_account = legacy_account
+
+    @contextmanager
+    def session(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
+        connection = self.connection()
+        try:
+            connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+    def is_admin(self, token: str) -> bool:
+        return bool(token and self.admin_token and hmac.compare_digest(token, self.admin_token))
+
+    def require_admin(self, token: str) -> None:
+        if not self.is_admin(token):
+            raise ApiError(401, "unauthorized", "管理员令牌无效，请重新连接")
+
+    def identity(self, connection: sqlite3.Connection, token: str) -> Identity:
+        if self.is_admin(token):
+            # 不把全局凭据自动归给 Yara。映射必须由运维显式配置。
+            return Identity(self.legacy_account or "__legacy_global__", True)
+        row = connection.execute("SELECT account FROM nodes WHERE token=?", (token,)).fetchone()
+        if not token or not row:
+            raise ApiError(401, "unauthorized", "执行凭据无效")
+        return Identity(row["account"])
+
+    @staticmethod
+    def event(connection, kind: str, actor: str, *, task_id=None, account=None) -> None:
+        connection.execute(
+            "INSERT INTO events(kind,task_id,account,actor,created) VALUES(?,?,?,?,?)",
+            (kind, task_id, account, actor, time.time()))
+
+    @staticmethod
+    def available(connection, identity: Identity) -> None:
+        node = connection.execute("SELECT accept_on FROM nodes WHERE account=?",
+                                  (identity.account,)).fetchone()
+        if node and not node["accept_on"]:
+            raise ApiError(409, "node_paused", "该账号已暂停接单")
+        busy = connection.execute(
+            "SELECT 1 FROM executions WHERE executor=? AND state='running'",
+            (identity.account,)).fetchone()
+        # 旧版本的指定运行任务没有归属记录，保守保留槽位，不认定其已结束。
+        untracked = connection.execute(
+            """SELECT 1 FROM tasks t WHERE t.status='running' AND t.assignee=?
+               AND NOT EXISTS(SELECT 1 FROM executions e WHERE e.dispatch_id=t.dispatch_id)""",
+            (identity.account,)).fetchone()
+        if busy or untracked:
+            raise ApiError(409, "node_busy", "该账号仍有执行中或待核对的任务")
+
+    def poll(self, handle: str) -> dict:
+        with self.session() as connection:
+            node = connection.execute("SELECT * FROM nodes WHERE handle=?", (handle,)).fetchone()
+            legacy = bool(handle and self.poll_handle
+                          and hmac.compare_digest(handle, self.poll_handle))
+            if not node and not legacy:
+                raise ApiError(404, "unknown_handle", "unknown handle")
+            identity = Identity(node["account"] if node else
+                                (self.legacy_account or "__legacy_global__"), not bool(node))
+            try:
+                self.available(connection, identity)
+            except ApiError as error:
+                if error.code in ("node_paused", "node_busy"):
+                    return {"has_task": False, "poll_interval": 30}
+                raise
+            row = connection.execute(
+                """SELECT * FROM tasks WHERE status='queued'
+                   AND (assignee=? OR assignee IS NULL) ORDER BY created,id LIMIT 1""",
+                (identity.account,)).fetchone()
+            if not row:
+                return {"has_task": False, "poll_interval": 30}
+            return {"has_task": True, "poll_interval": 30, "dispatch_id": row["dispatch_id"],
+                    "title": row["title"], "details": row["details"]}
+
+    def create_task(self, token: str, data: dict) -> dict:
+        self.require_admin(token)
+        title = text(data, "title", 160)
+        details = text(data, "details", 50000)
+        if re.search(r"(?:https?://|www\.)", details, re.IGNORECASE):
+            raise ApiError(400, "external_link", "S 级任务不允许外部链接")
+        assignee = data.get("assignee") or None
+        if assignee is not None and (not isinstance(assignee, str) or len(assignee) > 128):
+            raise ApiError(400, "invalid_assignee", "指定账号格式无效")
+        task_id, dispatch_id, now = secrets.token_hex(8), secrets.token_hex(8), time.time()
+        with self.session(write=True) as connection:
+            connection.execute("INSERT INTO tasks VALUES(?,?,?,?,?,?,?,?,?)",
+                               (task_id, title, details, assignee, "queued",
+                                dispatch_id, None, now, now))
+            self.event(connection, "task_created", "admin", task_id=task_id)
+        return {"id": task_id, "dispatch_id": dispatch_id, "status": "queued"}
+
+    def claim(self, token: str, data: dict) -> dict:
+        dispatch_id = text(data, "dispatch_id", 128)
+        with self.session(write=True) as connection:
+            identity = self.identity(connection, token)
+            row = connection.execute("SELECT * FROM tasks WHERE dispatch_id=?",
+                                     (dispatch_id,)).fetchone()
+            if not row:
+                raise ApiError(404, "unknown_dispatch", "unknown dispatch")
+            execution = connection.execute("SELECT * FROM executions WHERE dispatch_id=?",
+                                           (dispatch_id,)).fetchone()
+            if execution:
+                if execution["executor"] != identity.account:
+                    raise ApiError(409, "claimed_by_other", "任务已由其他账号领取")
+                return {"already_claimed": True, "id": row["id"], "status": row["status"],
+                        "title": row["title"], "details": row["details"],
+                        "attempt_id": execution["attempt_id"], "epoch": execution["epoch"],
+                        "executor": identity.account}
+            if row["status"] != "queued":
+                raise ApiError(409, "untracked_execution", "历史执行归属待核对，不能再次领取")
+            if row["assignee"] and row["assignee"] != identity.account:
+                raise ApiError(403, "wrong_assignee", "任务已指定给其他账号")
+            self.available(connection, identity)
+            now, attempt_id = time.time(), secrets.token_hex(16)
+            changed = connection.execute(
+                "UPDATE tasks SET status='running',updated=? WHERE id=? AND status='queued'",
+                (now, row["id"])).rowcount
+            if changed != 1:
+                raise ApiError(409, "claim_conflict", "任务状态已变化，请重新查询")
+            connection.execute("INSERT INTO executions VALUES(?,?,?,?,?,?,?,?,?)",
+                               (attempt_id, row["id"], dispatch_id, 1, identity.account,
+                                "running", now, None, None))
+            self.event(connection, "task_claimed", identity.account, task_id=row["id"])
+            return {"already_claimed": False, "id": row["id"], "title": row["title"],
+                    "details": row["details"], "attempt_id": attempt_id, "epoch": 1,
+                    "executor": identity.account}
+
+    def finish(self, token: str, data: dict) -> dict:
+        dispatch_id = text(data, "dispatch_id", 128)
+        result = text(data, "result", 200000, optional=True)
+        if data.get("status", "pending_acceptance") != "pending_acceptance":
+            raise ApiError(400, "invalid_status", "执行端只能提交待验收结果")
+        digest = hashlib.sha256(result.encode("utf-8")).hexdigest()
+        with self.session(write=True) as connection:
+            identity = self.identity(connection, token)
+            execution = connection.execute("SELECT * FROM executions WHERE dispatch_id=?",
+                                           (dispatch_id,)).fetchone()
+            if not execution:
+                raise ApiError(409, "untracked_execution", "未找到获准执行记录，请先核对领取状态")
+            if execution["executor"] != identity.account:
+                raise ApiError(403, "wrong_executor", "只有领取该任务的账号可以回传")
+            if ("attempt_id" in data and data["attempt_id"] != execution["attempt_id"]
+                    or "epoch" in data and data["epoch"] != execution["epoch"]):
+                raise ApiError(409, "stale_execution", "执行代次不匹配")
+            if execution["state"] == "completed":
+                if execution["result_digest"] != digest:
+                    raise ApiError(409, "result_conflict", "已保存不同结果，拒绝覆盖")
+                return {"ok": True}
+            now = time.time()
+            changed = connection.execute(
+                """UPDATE tasks SET status='pending_acceptance',result=?,updated=?
+                   WHERE dispatch_id=? AND status='running'""",
+                (result, now, dispatch_id)).rowcount
+            if changed != 1:
+                raise ApiError(409, "state_conflict", "当前任务状态不允许回传")
+            connection.execute(
+                "UPDATE executions SET state='completed',finished=?,result_digest=? WHERE attempt_id=?",
+                (now, digest, execution["attempt_id"]))
+            self.event(connection, "task_submitted", identity.account,
+                       task_id=execution["task_id"])
+            return {"ok": True}
+
+    def accept(self, token: str, data: dict) -> dict:
+        self.require_admin(token)
+        task_id = text(data, "id", 128)
+        with self.session(write=True) as connection:
+            row = connection.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()
+            if not row:
+                raise ApiError(404, "unknown_task", "未找到任务")
+            if row["status"] == "accepted":
+                return {"ok": True}
+            if row["status"] != "pending_acceptance":
+                raise ApiError(409, "state_conflict", "只有待验收任务可以验收")
+            connection.execute("UPDATE tasks SET status='accepted',updated=? WHERE id=?",
+                               (time.time(), task_id))
+            self.event(connection, "task_accepted", "admin", task_id=task_id)
+        return {"ok": True}
+
+    @staticmethod
+    def credentials(row) -> dict:
+        handle = row["handle"]
+        result = {
+            "account": row["account"], "poll_handle": handle, "exec_token": row["token"],
+            "poll_url": f"/poll/{handle}", "credential_version": row["credential_version"],
+            "step1": "先核对平台归属与授权边界，再使用当前平台的轮询地址进行一次手动验证。"
+                     "仅执行测试任务，不付款、不删除、不对外发送；不要在结果或日志中暴露凭据。",
+            "step2": "首次验证通过后配置提醒模式。发现任务只提醒负责人，确认后再使用执行凭据"
+                     "领取与回传。运行时授权与安全存储方案通过实测后，才能切换为自主模式。",
+        }
+        result["install_instruction"] = result["step1"] + "\n\n" + result["step2"]
+        return result
+
+    @staticmethod
+    def credential_row(connection, account: str):
+        row = connection.execute(
+            """SELECT n.*,COALESCE(s.credential_version,1) AS credential_version
+               FROM nodes n LEFT JOIN node_settings s ON s.account=n.account
+               WHERE n.account=?""", (account,)).fetchone()
+        if not row:
+            raise ApiError(404, "unknown_account", "unknown account")
+        return row
+
+    def get_credentials(self, token: str, account: str) -> dict:
+        self.require_admin(token)
+        with self.session() as connection:
+            return self.credentials(self.credential_row(connection, account))
+
+    def create_node(self, token: str, data: dict) -> dict:
+        self.require_admin(token)
+        account = account_name(data)
+        mode = data.get("mode", "reminder")
+        if mode not in ("reminder", "autonomous", "unknown"):
+            raise ApiError(400, "invalid_mode", "接入模式无效")
+        with self.session(write=True) as connection:
+            existing = connection.execute("SELECT 1 FROM nodes WHERE account=?", (account,)).fetchone()
+            if existing:
+                raise ApiError(409, "account_exists", "账号已接入，请查看现有配置；创建不会更换凭据")
+            connection.execute("INSERT INTO nodes VALUES(?,?,?,?,?)",
+                               (account, secrets.token_hex(24), secrets.token_hex(24), 1, time.time()))
+            connection.execute("INSERT INTO node_settings VALUES(?,?,1)", (account, mode))
+            self.event(connection, "node_created", "admin", account=account)
+            return self.credentials(self.credential_row(connection, account))
+
+    def rotate(self, token: str, data: dict) -> dict:
+        self.require_admin(token)
+        account = account_name(data)
+        if data.get("confirm") is not True:
+            raise ApiError(400, "confirmation_required", "请确认旧句柄与 token 将失效")
+        with self.session(write=True) as connection:
+            current = self.credential_row(connection, account)
+            if data.get("credential_version") != current["credential_version"]:
+                raise ApiError(409, "credentials_changed", "凭据已变化，请重新查看后确认")
+            if connection.execute(
+                    """SELECT 1 FROM executions WHERE executor=? AND state='running'
+                       UNION SELECT 1 FROM tasks WHERE assignee=? AND status='running'""",
+                    (account, account)).fetchone():
+                raise ApiError(409, "node_busy", "执行中不可轮换，请等待任务结束并核对")
+            connection.execute("UPDATE nodes SET handle=?,token=? WHERE account=?",
+                               (secrets.token_hex(24), secrets.token_hex(24), account))
+            connection.execute(
+                """INSERT INTO node_settings(account,credential_version) VALUES(?,?)
+                   ON CONFLICT(account) DO UPDATE SET credential_version=excluded.credential_version""",
+                (account, current["credential_version"] + 1))
+            self.event(connection, "credentials_rotated", "admin", account=account)
+            return self.credentials(self.credential_row(connection, account))
+
+    def toggle(self, token: str, data: dict) -> dict:
+        self.require_admin(token)
+        account = account_name(data)
+        enabled = data.get("accept_on")
+        if enabled not in (0, 1) or not isinstance(enabled, (int, bool)):
+            raise ApiError(400, "invalid_switch", "accept_on 必须为 0 或 1")
+        with self.session(write=True) as connection:
+            self.credential_row(connection, account)
+            current = connection.execute("SELECT accept_on FROM nodes WHERE account=?",
+                                         (account,)).fetchone()["accept_on"]
+            if bool(current) != bool(enabled):
+                connection.execute("UPDATE nodes SET accept_on=? WHERE account=?", (int(enabled), account))
+                self.event(connection, "node_resumed" if enabled else "node_paused",
+                           "admin", account=account)
+        return {"ok": True}
+
+    def usage(self, token: str, data: dict) -> dict:
+        percentage = data.get("pct")
+        if (isinstance(percentage, bool) or not isinstance(percentage, (int, float))
+                or not math.isfinite(percentage) or not 0 <= percentage <= 100):
+            raise ApiError(400, "invalid_usage", "用量必须是 0 到 100 的有限数值")
+        reset_at = text(data, "reset_at", 128, optional=True)
+        with self.session(write=True) as connection:
+            identity = self.identity(connection, token)
+            account = data.get("account") or identity.account
+            if not isinstance(account, str) or len(account) > 128:
+                raise ApiError(400, "invalid_account", "账号格式无效")
+            if not self.is_admin(token) and account != identity.account:
+                raise ApiError(403, "wrong_account", "只能上报自己的用量")
+            if account == "__legacy_global__":
+                raise ApiError(409, "legacy_unmapped", "请先显式配置旧全局接入的账号映射")
+            connection.execute(
+                """INSERT INTO usage VALUES(?,?,?,?) ON CONFLICT(account) DO UPDATE SET
+                   pct=excluded.pct,reset_at=excluded.reset_at,reported=excluded.reported""",
+                (account, percentage, reset_at, time.time()))
+            connection.execute(
+                """INSERT INTO usage_meta VALUES(?,?) ON CONFLICT(account)
+                   DO UPDATE SET source=excluded.source""",
+                (account, "manual" if self.is_admin(token) else "node"))
+        return {"ok": True}
+
+    @staticmethod
+    def task_dict(row) -> dict:
+        result = dict(row)
+        result["needs_review"] = row["status"] == "running" and not row["attempt_id"]
+        return result
+
+    def status(self, token: str) -> dict:
+        self.require_admin(token)
+        with self.session() as connection:
+            tasks = [self.task_dict(row) for row in connection.execute(
+                TASK_SELECT + " ORDER BY t.created DESC,t.id DESC LIMIT 50")]
+            summary = {name: 0 for name in ("queued", "running", "pending_acceptance", "accepted")}
+            summary.update({row[0]: row[1] for row in connection.execute(
+                "SELECT status,COUNT(*) FROM tasks GROUP BY status")})
+            summary["total"] = sum(summary.values())
+            summary["needs_review"] = connection.execute(
+                """SELECT COUNT(*) FROM tasks t LEFT JOIN executions e
+                   ON e.dispatch_id=t.dispatch_id
+                   WHERE t.status='running' AND e.attempt_id IS NULL""").fetchone()[0]
+            nodes = [dict(row) for row in connection.execute(
+                """SELECT n.account,n.accept_on,n.created,COALESCE(s.mode,'unknown') AS mode,
+                   COALESCE(s.credential_version,1) AS credential_version,
+                   (SELECT COUNT(*) FROM executions e
+                    WHERE e.executor=n.account AND e.state='running') AS running_count,
+                   (SELECT COUNT(*) FROM tasks t WHERE t.assignee=n.account AND t.status='running'
+                    AND NOT EXISTS(SELECT 1 FROM executions e WHERE e.dispatch_id=t.dispatch_id))
+                    AS untracked_count
+                   FROM nodes n LEFT JOIN node_settings s ON s.account=n.account
+                   ORDER BY n.created,n.account""")]
+            usage = [dict(row) for row in connection.execute(
+                """SELECT u.*,COALESCE(m.source,'unknown') AS source FROM usage u
+                   LEFT JOIN usage_meta m ON m.account=u.account""")]
+            focus = {}
+            for state in ("pending_acceptance", "queued", "running"):
+                focus[state] = [self.task_dict(row) for row in connection.execute(
+                    TASK_SELECT + " WHERE t.status=? ORDER BY t.created,t.id LIMIT 5", (state,))]
+            events = [dict(row) for row in connection.execute(
+                """SELECT e.*,t.title FROM events e LEFT JOIN tasks t ON t.id=e.task_id
+                   ORDER BY e.id DESC LIMIT 8""")]
+            return {"tasks": tasks, "nodes": nodes, "usage": usage, "summary": summary,
+                    "focus": focus, "events": events, "updated_at": time.time(),
+                    "legacy_mapped": bool(self.legacy_account)}
+
+    def list_tasks(self, token: str, query: dict) -> dict:
+        self.require_admin(token)
+        try:
+            page, limit = int(query.get("page", "1")), int(query.get("limit", "20"))
+        except ValueError as error:
+            raise ApiError(400, "invalid_page", "分页参数无效") from error
+        if not 1 <= page <= 100000 or not 1 <= limit <= 100:
+            raise ApiError(400, "invalid_page", "分页参数超出范围")
+        conditions, arguments = [], []
+        for name in ("status", "assignee"):
+            if query.get(name):
+                conditions.append(f"t.{name}=?")
+                arguments.append(query[name])
+        if query.get("q"):
+            needle = query["q"][:160].replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            conditions.append("t.title LIKE ? ESCAPE '\\'")
+            arguments.append("%" + needle + "%")
+        where = " WHERE " + " AND ".join(conditions) if conditions else ""
+        with self.session() as connection:
+            total = connection.execute("SELECT COUNT(*) FROM tasks t" + where, arguments).fetchone()[0]
+            tasks = [self.task_dict(row) for row in connection.execute(
+                TASK_SELECT + where + " ORDER BY t.created DESC,t.id DESC LIMIT ? OFFSET ?",
+                [*arguments, limit, (page - 1) * limit])]
+            return {"tasks": tasks, "total": total, "page": page, "limit": limit}
+
+    def task_detail(self, token: str, task_id: str) -> dict:
+        self.require_admin(token)
+        with self.session() as connection:
+            row = connection.execute(TASK_SELECT + " WHERE t.id=?", (task_id,)).fetchone()
+            if not row:
+                raise ApiError(404, "unknown_task", "未找到任务")
+            events = [dict(item) for item in connection.execute(
+                "SELECT * FROM events WHERE task_id=? ORDER BY id", (task_id,))]
+            executions = [dict(item) for item in connection.execute(
+                "SELECT * FROM executions WHERE task_id=? ORDER BY epoch", (task_id,))]
+            return {"task": self.task_dict(row), "events": events, "executions": executions}

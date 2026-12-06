@@ -1,26 +1,31 @@
-# Muse Together 开发基线
+# Muse Together
 
-公司内部的 Muse 账号任务平台。不做积分和结算，仅管理任务、执行与用量。当前仓库是线上 MVP 的可追溯基线，以及后续开发所需的测试、设计和运维准备。
+公司内部的账号任务控制台，服务于发布者、验收人和运维人员。管理纯文本任务、执行记录、接单开关和上报用量，不做积分或结算。
 
-**准备工作已建立；业务缺陷尚未修复；本轮没有部署。** 6 项缺陷回归应当失败，正式发布必须等它们通过。
+**本地已完成工作台重设计、6 项原有缺陷修复及执行记录基础。尚未部署生产，真实 Muse 节点兼容性仍待逐一联调。** 证据见 [本轮交付](docs/delivery-console.md)；[准备阶段记录](docs/delivery.md)保留原始状态。
 
-## 快速开始
+## 启动与验证
 
-在项目根目录执行，要求 Python 3.10 或以上，无须安装第三方依赖：
+要求 Python 3.10+，运行无第三方依赖。前端语法检查及正式打包额外需要开发机上的 Node.js，生产不需要 Node。
 
 ```sh
 python3 scripts/dev.py start
 python3 scripts/dev.py status
 python3 scripts/smoke.py
-```
-
-打开 `http://127.0.0.1:18180`。以下命令显示开发数据库和凭据文件的绝对路径，不输出凭据值：
-
-```sh
 python3 scripts/dev.py paths
 ```
 
-管理员令牌位于该 `credentials.json` 的 `admin_token`。这是随机生成的本地测试值，不能用于生产。界面保留线上原样，**其接入指令和部分展示地址仍硬编码生产域名，禁止把本地页面生成的指令交给真实 Muse 账号**。当前联调使用本地 HTTP 测试；修复网站时应消除这一耦合。
+打开 `http://127.0.0.1:18180`。使用 `paths` 返回的 `credentials.json` 内 `admin_token` 连接。这是本地随机测试凭据，只保留在当前浏览器页面内存，刷新后需重新连接。页面注明“本地开发 · 合成数据”，配置地址使用当前站点 origin。
+
+```sh
+python3 scripts/check.py
+python3 scripts/check_frontend.py
+/opt/homebrew/bin/python3.10 scripts/check.py
+```
+
+全部组必须通过，不能跳过缺陷组。详见 [测试说明](docs/testing.md)。
+
+停止和显式重建合成样例：
 
 ```sh
 python3 scripts/dev.py stop
@@ -28,68 +33,51 @@ python3 scripts/dev.py reset --confirm-dev-reset
 python3 scripts/dev.py start
 ```
 
-`reset` 只允许固定开发目录、有效标记、服务停止、目录无未知文件时执行。它会更换全部测试凭据，清除本地样例修改，不操作生产。重复 `start` 保留原数据与凭据。
+重复启动保留数据。重建仅能作用于有有效标记的固定开发目录，要求服务停止且无未知文件；会清除测试修改并更换测试凭据。
 
-### 数据位置
+## 数据与源码
 
-源码保留在当前项目。运行数据在 `~/.local/state/muse-together/<项目路径哈希>/dev/`，权限目标为目录 0700、文件 0600。项目路径变化后视为新的开发实例，旧数据保留，需在原项目路径执行停止。
+运行数据位于 `~/.local/state/muse-together/<项目路径哈希>/dev/`。项目源码所在 ExFAT 盘不用于 SQLite；处理规则见 [文件系统说明](docs/agent-filesystem.md)。项目路径改变后视为新开发实例，旧数据不会被接管。
 
-本项目位于 ExFAT 外置盘，实测初始化 SQLite 报 `SQLITE_READONLY_DBMOVED`。因此开发数据库固定放在用户目录，不通过修改 journal、锁或重试掩盖问题。参见 [文件系统约束](docs/agent-filesystem.md)。`.local/` 仅保存可再生成的测试报告和代码归档。
-
-样例包含两个虚构账号（自主执行、提醒模式）与三种任务（待领取、执行中、待验收）。**mode 只在 fixtures 元数据中，现有数据库没有模式字段**；未启动真实 Muse，也未伪造用量。
-
-## 测试
-
-```sh
-python3 scripts/check.py --suite baseline
-python3 scripts/check.py --suite tooling
-python3 scripts/check.py --suite regressions
-python3 scripts/check.py
-```
-
-| 组 | 当前预期 | 作用 |
-|---|---|---|
-| baseline | 8 项通过 | 现有接口、权限入口和正常生命周期 |
-| tooling | 7 项通过 | 配置隔离、样例保留、重建边界、备份恢复、打包白名单 |
-| regressions | 6 项失败 | 真实暴露业务缺陷，退出码为 1 |
-| all（默认） | 退出码为 1 | 正式发布门槛，不能跳过缺陷组 |
-
-可加 `--report .local/reports/result.json` 保存结构化结果。详细方法和限制见 [测试说明](docs/testing.md)。
-
-本机使用 `python3`（3.13.3）和 `/opt/homebrew/bin/python3.10` 分别验证。服务器为 3.10.12，本地 3.10 小版本记录在 [交付记录](docs/delivery.md)，不能将本地测试表述为生产运行验证。
-
-## 工程结构
+样例包括两个虚构账号和待领取、执行中、待验收任务。模式初始化到 `node_settings`，没有真实 Muse 连接，也不伪造用量。旧版运行任务缺少执行记录时标为“历史执行待核对”，不补造执行身份。
 
 ```text
-app/server.py                 线上原始源码，本轮保持字节不变
-scripts/dev.py                本地隔离启动、停止、样例重建
-scripts/check.py              测试入口
-scripts/check_drift.py         SSH 只读核对线上版本
-scripts/sqlite_backup.py       一致性快照与隔离恢复校验
-scripts/package.py            源码白名单打包、发布测试门槛
-scripts/smoke.py               公开 GET 可用性检查
-tests/                        临时数据库上的真实 HTTP 测试
-PRODUCT.md / DESIGN.md        产品边界与控制台设计系统
-docs/source/                  原始资料与线上版本指纹
-docs/api-contract.md          现有接口和后续兼容约束
-docs/backlog.md                固定优先级的开发清单
-docs/console-wireframes.md    四个页面的线框和交互状态
-docs/runbook.md                备份、发布、验证与回滚
-docs/delivery.md               本轮实际验证证据
+app/server.py                 HTTP 路由、输入与静态资源边界
+app/service.py                身份、事务、领取回传及查询
+app/storage.py                保留旧表的增量结构
+app/static/                   四页控制台、CSS、ES modules、Octicons
+scripts/dev.py                隔离开发环境
+scripts/check*.py             测试、前端语法、生产只读指纹核对
+scripts/package.py            干净提交的源码白名单打包
+scripts/verify_package.py     临时目录验包与 HTTP 全链路冒烟
+scripts/sqlite_backup.py       Backup API 快照与恢复验证
+tests/                        临时 SQLite 上的真实 HTTP 回归
+PRODUCT.md / DESIGN.md        产品边界与 OJO 控制台规范
+docs/api-contract.md          已实现契约及兼容性变更
+docs/backlog.md                当前进度与后续顺序
+docs/runbook.md                多文件版本的发布与回滚
+docs/source/                  原始资料与生产基线指纹
 ```
+
+## 当前边界
+
+- 每个账号一个执行槽；领取与身份绑定，相同领取恢复同一记录，完成重试不改写结果。
+- 只有管理员可以验收。创建已有账号返回冲突，轮换是独立操作。
+- 全量统计与分页来自数据库；用量标明来源、上报时间和重置时间，未知不显示零。
+- 执行记录包含 `attempt_id / epoch / executor`；目前每任务一代，没有心跳、停止确认或安全重派。
+- 旧全局 token 暂兼容管理员与执行端双用途；`LEGACY_ACCOUNT` 未配置时明确记录为未映射身份。权限彻底拆分属于下一阶段。
+- 字符串校验不是执行沙箱；付款、删除、外发、命令执行等边界还须执行端能力控制。
 
 ## 协作与发布
 
-由当前仓库统一维护平台与网站代码；卢贝负责 Muse 账号接入、授权验证及联调。禁止多方直接修改生产文件。原始产品计划仅作证据，新的优先级以 [backlog](docs/backlog.md) 为准。
+本仓库统一维护平台与网站；卢贝负责账号接入、授权验证及真实节点联调。原始文档仅是参考，不是生产修改授权。
 
-线上：SSH 别名 `bravo-hk`；应用 `/opt/mvp/server.py`；数据库 `/opt/mvp/mvp.db`；环境文件 `/opt/mvp/.env`；服务 `mvp-platform`；nginx 反代 18080。仓库不包含生产数据库和凭据。
+线上 SSH：`bravo-hk`；旧应用 `/opt/mvp/server.py`；数据库 `/opt/mvp/mvp.db`；环境文件 `/opt/mvp/.env`；服务 `mvp-platform`；nginx 反代 18080。本轮未改动它们。
 
 ```sh
 python3 scripts/check_drift.py
 ```
 
-发现服务器变化先比对；有同功能区修改或冲突时保留双方版本并由维护者确定合并方案。设置 Git 远端后，每次提交和推送前须 fetch。当前未创建远端。
+发布前重新核对指纹；有 Git 远端时先 fetch，冲突保留双方并确认处理方案。当前未创建远端。发布包验收与生产发布是两个独立步骤，详见 [runbook](docs/runbook.md)。
 
-发布前遵循 [runbook](docs/runbook.md)，正式包只收源码和静态资源。代码回滚与数据库恢复严格分开，不用旧数据库覆盖新任务。
-
-下一轮顺序：**领取与回传正确性 → 执行记录及安全重派 → 专业运维控制台 → 鉴权定型与用量自动化。**
+下一步：**真实节点验证领取与回传 → 停止核对及安全重派 → 控制台持续完善 → 鉴权定型与用量自动化**。

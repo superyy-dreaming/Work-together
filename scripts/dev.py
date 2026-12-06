@@ -108,7 +108,7 @@ def provision() -> dict:
     os.chmod(DEV / "mvp.db", 0o600)
     write_json(DEV / "fixtures.json", {
         "synthetic": True,
-        "note": "mode 仅为开发元数据，现有 nodes 表不支持执行模式；未启动 Muse。",
+        "note": "mode 由开发元数据初始化到 node_settings；未启动真实 Muse。",
         "nodes": [{"account": n["account"], "mode": n["mode"]} for n in credentials["nodes"]],
         "usage": "未上报，不伪造百分比",
     })
@@ -165,7 +165,7 @@ def start() -> None:
             try:
                 request_control(state)
                 print(f"开发服务：{URL}\n测试凭据：{DEV / 'credentials.json'}")
-                print("旧页面的接入指令含生产域名，不得复制给真实 Muse 账号。")
+                print("这是独立的本地开发环境，请仅连接合成测试账号。")
                 return
             except (URLError, TimeoutError):
                 pass
@@ -177,10 +177,27 @@ def serve() -> None:
     credentials = provision()
     app = load_app(DEV / "mvp.db", credentials["admin_token"],
                    credentials["legacy_poll_handle"], ADDRESS[1])
+    # 样例模式来自已有开发元数据，只初始化缺失设置，不改已有用户设置。
+    connection = app.db()
+    try:
+        fixtures = json.loads((DEV / "fixtures.json").read_text())
+        for node in fixtures.get("nodes", []):
+            if connection.execute("SELECT 1 FROM nodes WHERE account=?", (node["account"],)).fetchone():
+                connection.execute(
+                    "INSERT OR IGNORE INTO node_settings(account,mode) VALUES(?,?)",
+                    (node["account"], node["mode"]))
+        connection.commit()
+    finally:
+        connection.close()
     state = {"pid": os.getpid(), "instance": secrets.token_hex(16),
              "control_token": secrets.token_urlsafe(32), "url": URL}
 
     class LocalHandler(app.H):
+        def send_json(self, obj, code=200):
+            if self.path == "/api/status" and code == 200 and "summary" in obj:
+                obj = {**obj, "environment": "development"}
+            super().send_json(obj, code)
+
         def control(self) -> bool:
             if self.headers.get("Authorization") != "Bearer " + state["control_token"]:
                 self.send_json({"error": "unauthorized"}, 401)

@@ -21,12 +21,13 @@ class ToolingTests(unittest.TestCase):
 
     def test_environment_isolation_and_restoration(self):
         inherited = {"MVP_DB": "/never-touch/production.db", "EXEC_TOKEN": "inherited",
-                     "POLL_HANDLE": "inherited", "PORT": "18080"}
+                     "POLL_HANDLE": "inherited", "PORT": "18080", "LEGACY_ACCOUNT": "production"}
         with patch.dict(os.environ, inherited):
             app = load_app(self.root / "isolated.db", "test-token", "test-handle", 18180)
             self.assertEqual(app.DB, str(self.root / "isolated.db"))
             self.assertEqual((app.EXEC_TOKEN, app.POLL_HANDLE, app.PORT),
                              ("test-token", "test-handle", 18180))
+            self.assertEqual(app.LEGACY_ACCOUNT, "")
             self.assertEqual({key: os.environ[key] for key in inherited}, inherited)
 
     def test_seed_preserves_data_and_credentials(self):

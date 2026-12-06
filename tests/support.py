@@ -18,29 +18,8 @@ class HTTPCase(unittest.TestCase):
         self.handle = secrets.token_urlsafe(32)
         self.app = load_app(Path(self.temporary.name) / "test.db", self.admin, self.handle)
         self.app.db().close()
-        # 原实现连接没有显式关闭；测试集中收集并在请求线程内关闭，避免跨线程关闭。
-        # 不改变 SQL、事务和返回值。并发测试仍经过原 handler 和真实 SQLite。
-        original_db = self.app.db
-        connections = threading.local()
-
-        def tracked_db():
-            connection = original_db()
-            connections.items.append(connection)
-            return connection
-
-        self.app.db = tracked_db
-        parent = self.app.H
-
-        class Handler(parent):
-            def handle(self):
-                connections.items = []
-                try:
-                    super().handle()
-                finally:
-                    for connection in connections.items:
-                        connection.close()
-
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        # 直接使用真实入口，连接生命周期由应用自身管理。
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), self.app.H)
         self.thread = threading.Thread(target=self.server.serve_forever,
                                        kwargs={"poll_interval": 0.01}, daemon=True)
         self.thread.start()

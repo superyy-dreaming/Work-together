@@ -1,4 +1,4 @@
-"""断言正确行为，当前源码应真实失败；禁止 expectedFailure 或反向断言。"""
+"""保留原始六项正确性断言；修复后必须全绿，禁止绕过断言。"""
 from concurrent.futures import ThreadPoolExecutor
 import threading
 

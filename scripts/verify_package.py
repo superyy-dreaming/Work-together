@@ -1,0 +1,138 @@
+"""在临时目录核对发布包及哈希，再以随机测试凭据启动并完成真实 HTTP 流程。"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import secrets
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from urllib.error import URLError
+from urllib.request import ProxyHandler, Request, build_opener
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from scripts.package import STATIC_SUFFIXES
+
+OPENER = build_opener(ProxyHandler({}))
+
+
+def unpack_verified(archive: Path, destination: Path) -> dict:
+    """不使用 extractall，不接受链接、未知文件、重复条目或不匹配清单。"""
+    with tarfile.open(archive) as bundle:
+        members = bundle.getmembers()
+        names = [member.name for member in members]
+        if len(names) != len(set(names)) or "release-manifest.json" not in names:
+            raise ValueError("清单缺失或条目重复")
+        payload = {}
+        for member in members:
+            name = PurePosixPath(member.name)
+            if (not member.isfile() or name.is_absolute() or ".." in name.parts
+                    or any(part.startswith(".") for part in name.parts) or member.size > 4 * 1024 * 1024):
+                raise ValueError("包内路径、类型或大小无效")
+            permitted = (member.name == "release-manifest.json"
+                         or len(name.parts) == 2 and name.parts[0] == "app" and name.suffix == ".py"
+                         or name.parts[:2] == ("app", "static")
+                         and (name.suffix in STATIC_SUFFIXES or name.name == "LICENSE.txt"))
+            if not permitted:
+                raise ValueError(f"非发布文件：{name}")
+            payload[member.name] = bundle.extractfile(member).read()
+        manifest = json.loads(payload.pop("release-manifest.json"))
+        actual = {name: hashlib.sha256(data).hexdigest() for name, data in payload.items()}
+        if actual != manifest.get("files"):
+            raise ValueError("文件清单或 SHA-256 不匹配")
+        required = {"app/__init__.py", "app/server.py", "app/storage.py", "app/service.py",
+                    "app/static/index.html", "app/static/app.js", "app/static/styles.css"}
+        if not required <= payload.keys():
+            raise ValueError("发布包缺少运行模块")
+        for name, data in payload.items():
+            target = destination / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("xb") as output:
+                output.write(data)
+    return manifest
+
+
+def smoke(directory: Path) -> None:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    token = secrets.token_urlsafe(32)
+    env = dict(os.environ, MVP_DB=str(directory / "test.db"), EXEC_TOKEN=token,
+               POLL_HANDLE=secrets.token_urlsafe(32), LEGACY_ACCOUNT="", PORT=str(port),
+               PYTHONDONTWRITEBYTECODE="1", PYTHONPATH="")
+    base = f"http://127.0.0.1:{port}"
+
+    def request(path, body=None, auth=token):
+        req = Request(base + path, data=None if body is None else json.dumps(body).encode(),
+                      headers={"Authorization": "Bearer " + auth, "Content-Type": "application/json"})
+        with OPENER.open(req, timeout=2) as response:
+            raw = response.read()
+            return json.loads(raw) if response.headers.get_content_type() == "application/json" else raw
+
+    with tempfile.TemporaryFile() as log:
+        process = subprocess.Popen([sys.executable, str(directory / "app/server.py")],
+                                   cwd=directory, env=env, stdout=log, stderr=log)
+        try:
+            for _ in range(50):
+                if process.poll() is not None:
+                    raise RuntimeError("候选包服务提前退出")
+                try:
+                    request("/api/status")
+                    break
+                except URLError:
+                    time.sleep(.1)
+            else:
+                raise RuntimeError("候选包服务未启动")
+            for asset in sorted((directory / "app/static").rglob("*")):
+                if asset.is_file():
+                    request("/static/" + asset.relative_to(directory / "app/static").as_posix(), auth="")
+            if b"<html" not in request("/", auth=""):
+                raise RuntimeError("首页内容异常")
+            worker = request("/api/nodes", {"account": "package-smoke@example.invalid"})
+            task = request("/api/tasks", {"title": "发布包测试", "details": "只整理合成文本"})
+            claim = request("/api/tasks/claim", {"dispatch_id": task["dispatch_id"]}, worker["exec_token"])
+            if claim["already_claimed"]:
+                raise RuntimeError("首次领取异常")
+            result = {"dispatch_id": task["dispatch_id"], "result": "合成测试产物",
+                      "attempt_id": claim["attempt_id"], "epoch": claim["epoch"]}
+            for _ in range(2):
+                if request("/api/tasks/finish", result, worker["exec_token"]) != {"ok": True}:
+                    raise RuntimeError("回传或重试异常")
+            request("/api/tasks/accept", {"id": task["id"]})
+            if request("/api/tasks/" + task["id"])["task"]["status"] != "accepted":
+                raise RuntimeError("验收状态异常")
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path)
+    args = parser.parse_args()
+    try:
+        with tempfile.TemporaryDirectory(prefix="muse-package-") as path:
+            directory = Path(path)
+            manifest = unpack_verified(args.archive, directory)
+            smoke(directory)
+        print(json.dumps({"verified": True, "commit": manifest["commit"],
+                          "files": len(manifest["files"]), "python": sys.version.split()[0],
+                          "baseline_snapshot": manifest["baseline_snapshot"],
+                          "production_approved": False}, ensure_ascii=False))
+        return 0
+    except (OSError, ValueError, KeyError, RuntimeError, tarfile.TarError) as error:
+        print(f"发布包校验失败：{error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

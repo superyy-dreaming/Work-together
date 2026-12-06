@@ -1,166 +1,164 @@
 # 开发、备份、发布与回滚
 
-本轮只建立工具和操作手册，未执行生产写入。下述“未来发布”命令仅在修复通过、目标版本明确、负责人确认发布窗口后执行。不能把手册视为即时授权。
+本轮仅本地开发与生产只读核对。以下生产命令是未来发布操作单，不是现在执行的授权。新实现是 Python 包加静态资源，不能只覆盖原 `server.py`。
 
-## 当前线上边界
-
-- `ssh bravo-hk`，服务 `mvp-platform`，应用 `/opt/mvp/server.py`。
-- 服务用户 `yara`，工作目录 `/opt/mvp`，环境文件 `/opt/mvp/.env`。
-- SQLite `/opt/mvp/mvp.db`，应用端口 18080；nginx 反代与 HTTPS 不在本次变更中。
-- 原备份脚本直接复制活跃数据库。本轮未替换该 timer；新备份方案先在隔离环境通过，正式启用需单独部署。
-
-## 1. 开发前与发布前
+## 1. 发布门槛与基线
 
 ```sh
 python3 scripts/check_drift.py
 git status --short
 git remote -v
-```
-
-drift：0=远端匹配基线且服务查询成功；2=远端源码已变化；1=查询失败或状态未知。非 0 停止覆盖，获取最新源码到单独文件比较，不重写 `app/server.py` 或基线记录。
-
-若配置远端，先 `git fetch --all --prune` 并比较本地/远端；同区域修改或冲突交由维护者选择，不自动覆盖。没有远端不伪造 fetch 成功。
-
-## 2. 本地验收和打包
-
-```sh
 python3 scripts/check.py
-python3.10 scripts/check.py
-python3 scripts/dev.py start
-python3 scripts/smoke.py
+/opt/homebrew/bin/python3.10 scripts/check.py
+python3 scripts/check_frontend.py
 ```
 
-两个完整测试命令都必须成功。当前原版因 6 个缺陷不会成功，也不允许制作正式发布包。
+有远端先 fetch 并比较；有冲突或同功能区修改先确认方案。`check_drift.py` 针对尚在线的原单文件版本：0=匹配原基线；2=源码变化；1=核对失败/未知。非 0 不覆盖。未来首次切换包部署后，必须将漂移检查升级为 current 所指版本及全部 manifest 文件，而非继续只比原文件。
+
+额外门槛：两种真实节点逐一联调；旧全局凭据映射明确；所有历史 running 已完成或有批准的恢复方案；无未知执行/回传。服务器 Python 为 3.10.12，本机 3.10.17 通过不能替代服务器候选包冒烟。
+
+## 2. 构建与候选包演练
 
 ```sh
 python3 scripts/package.py
+python3 scripts/verify_package.py .local/releases/填入文件名.tar.gz
+/opt/homebrew/bin/python3.10 scripts/verify_package.py .local/releases/填入文件名.tar.gz
 ```
 
-工具会再次运行全部测试，要求干净 Git 和已有提交，仅包含 `app/server.py` 与静态资源白名单、`release-manifest.json`。不包含数据库、环境文件、凭据、日志、测试或开发控制接口。未来新增运行模块时必须先更新白名单和此手册，不静默漏打模块。
+打包要求干净提交、全部回归和 ES module 语法通过。白名单包含 app 下 Python 模块、static 资源和图标许可，不含 DB、环境文件、日志、凭据和开发接口。manifest 记录文件 SHA-256 与提交。
 
-仅归档原版时可执行：
+`deployable:true` 仅代表代码构建门槛已过；仍有 `production_approved:false`，不能替代真实节点证据和发布授权。`--baseline-snapshot` 用于工作区候选检查，产生 `deployable:false`，不得部署。
 
-```sh
-python3 scripts/package.py --baseline-snapshot
-```
+验包器在临时目录创建新库，检查资源并运行发布→领取→重复回传→验收。不得对生产 DB 运行它。
 
-这类包 manifest 明确 `deployable:false`，名称为 `baseline-*`，**不得用于部署**。此选项不表示测试通过。
+## 3. 一致性备份
 
-## 3. 备份与隔离恢复演练
-
-本地开发数据的可执行演练（使用 `dev.py paths` 返回的固定数据根；不读取生产）：
+开发数据演练：
 
 ```sh
 python3 - <<'PY'
 from datetime import datetime, timezone
 from scripts.dev import DEV, STATE_ROOT
 from scripts.sqlite_backup import snapshot, restore_check
-stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-directory = STATE_ROOT / "backup-drills" / stamp
-directory.mkdir(parents=True, mode=0o700)
-print(snapshot(DEV / "mvp.db", directory / "snapshot.db"))
-print(restore_check(directory / "snapshot.db", directory / "restored.db"))
+folder = STATE_ROOT / "backup-drills" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+folder.mkdir(parents=True, mode=0o700)
+print(snapshot(DEV / "mvp.db", folder / "snapshot.db"))
+print(restore_check(folder / "snapshot.db", folder / "restored.db"))
 PY
 ```
 
-生产备份必须在服务器本地执行，数据库不下载到开发仓库。将已审查的 `scripts/sqlite_backup.py` 作为运维工具放入 `/opt/mvp-tools/sqlite_backup.py`，不放进应用发布包。
-
-未来生产备份示例（先在目标主机确认工具、目录和磁盘空间）：
+生产备份在服务器本机执行，不下载 DB。发布授权后，把审查过的 scripts 下 `__init__.py, common.py, package.py, verify_package.py, sqlite_backup.py` 放入独立 `/opt/mvp-tools/scripts/`，不混入应用代码。未来操作示例：
 
 ```sh
 umask 077
 BACKUP_ID="$(date -u +%Y%m%dT%H%M%SZ)"
 BACKUP_DIR="/var/backups/mvp/verified-${BACKUP_ID}"
 install -d -m 0700 "$BACKUP_DIR"
-python3 /opt/mvp-tools/sqlite_backup.py snapshot \
+python3 /opt/mvp-tools/scripts/sqlite_backup.py snapshot \
   --source /opt/mvp/mvp.db --destination "$BACKUP_DIR/snapshot.db"
-python3 /opt/mvp-tools/sqlite_backup.py restore-check \
+python3 /opt/mvp-tools/scripts/sqlite_backup.py restore-check \
   --source "$BACKUP_DIR/snapshot.db" --destination "$BACKUP_DIR/restored.db"
 ```
 
-目标文件已存在即拒绝覆盖；只接受 `integrity=ok`、恢复摘要一致、`verified=true`。记录备份路径、源应用哈希、schema 版本、时间、工具版本与报告。快照可能在持续写入下耗时，超限明确失败，不把部分文件登记成成功备份。
+必须得到 integrity=ok、逻辑摘要一致、verified=true。失败停止，不能直接 cp 活跃 DB。记录时间、源代码版本、schema 版本、备份路径及报告。旧线上 timer 的直接复制逻辑尚未更换，应作为单独运维变更处理。
 
-`restore-check` 的源必须是不再变化的快照。它验证表、行数和逻辑摘要，不代表业务链路通过；复杂 schema 迁移还需在隔离服务上读取该恢复副本并跑契约验证。恢复副本不得作为线上 DB 自动切换。
+## 4. 首次从单文件切换为版本目录
 
-## 4. 未来单文件版本发布
+目标结构：
 
-适用于仍只有 `app/server.py` 且**没有数据库迁移**的修复。出现静态资源、多模块、systemd 变更或 schema 迁移时，应先扩展原子发布方案并演练，不能套用这段命令。
-
-先将正式包上传到远端独立发布目录；核验 manifest 的 `deployable:true`、Git commit、每个文件 SHA-256，并确认包内路径只在白名单，无绝对路径、`..` 或链接。记录审批版本和上线前哈希，避免核对后又有人修改生产。
-
-以下在服务器执行，所有变量均需替换成此次已核实的值：
-
-```sh
-RELEASE_DIR="/opt/mvp/releases/填入此次发布编号"
-EXPECTED_OLD_SHA="填入刚核对的线上源码SHA256"
-EXPECTED_NEW_SHA="填入manifest中的源码SHA256"
-test -d "$RELEASE_DIR"
-test "$(sha256sum /opt/mvp/server.py | cut -d ' ' -f 1)" = "$EXPECTED_OLD_SHA"
-test "$(sha256sum "$RELEASE_DIR/app/server.py" | cut -d ' ' -f 1)" = "$EXPECTED_NEW_SHA"
-test ! -e "$RELEASE_DIR/server.py.before"
+```text
+/opt/mvp/server.py                  原版，保留用于代码回退
+/opt/mvp/mvp.db                     唯一生产 DB，路径不变
+/opt/mvp/.env                       凭据，不入发布包
+/opt/mvp/releases/<批准的编号>/app/ 新完整代码
+/opt/mvp/current                    指向当前完整版本
 ```
 
-上述每条非 0 都必须停止。正式执行时使用 `bash -e` 或等效逐步检查，禁止错误后继续。
+先在操作单写明：批准提交、包哈希、发布编号、原代码哈希、现有 systemd 配置摘要和回退联系人。以下作为 root 或具备对应权限的运维执行，采用 `bash -euo pipefail`，任一步非 0 停止。
 
-维护窗口内：
-
-1. 卢贝暂停新派发，核对当前执行和未确认回传；不将执行中的任务自动设失败。
-2. 取得并校验上述数据库一致性快照。
-3. 保存旧代码并原子替换新代码（同一文件系统）。
+1. 卢贝停止派发并核对已有执行。仅暂停网站发布入口不等于节点停止。旧 running 未核对时不切换。
+2. 取得备份并验证恢复。保存 `systemctl cat mvp-platform` 到服务器受限目录；不得把可能含凭据的配置直接贴入共享日志。
+3. 将已核验候选包上传到 `/opt/mvp/incoming/`。在服务器先运行隔离包验证：
 
 ```sh
-cp --preserve=mode,ownership,timestamps /opt/mvp/server.py "$RELEASE_DIR/server.py.before"
-install -o yara -g "$(id -gn yara)" -m 0644 \
-  "$RELEASE_DIR/app/server.py" /opt/mvp/server.py.next
-mv /opt/mvp/server.py.next /opt/mvp/server.py
+python3 /opt/mvp-tools/scripts/verify_package.py /opt/mvp/incoming/填入批准的包.tar.gz
+```
+
+4. 展开到新的、尚不存在的版本目录，不覆盖 current。使用相同的白名单解包函数，例如：
+
+```sh
+python3 - <<'PY'
+import json, sys
+from pathlib import Path
+sys.path.insert(0, "/opt/mvp-tools")
+from scripts.verify_package import unpack_verified
+bundle = Path("/opt/mvp/incoming/填入批准的包.tar.gz")
+target = Path("/opt/mvp/releases/填入批准的版本编号")
+target.mkdir(parents=True, exist_ok=False)
+manifest = unpack_verified(bundle, target)
+if manifest.get("baseline_snapshot") or manifest.get("dirty") or not manifest.get("deployable"):
+    raise SystemExit("拒绝部署非正式包")
+(target / "release-manifest.json").write_text(json.dumps(manifest, indent=2))
+PY
+```
+
+将版本目录设为 root 所有、目录 0755/文件 0644，服务用户 yara 只读。禁止在源码树中写 DB。再次核对原 `/opt/mvp/server.py` 哈希、批准提交及每个清单哈希；若与操作单不一致则停止。
+
+5. 首次切换须确认 `/opt/mvp/current` 和专用 drop-in 均不存在，避免覆盖未知配置。将 target 的绝对路径记入 `RELEASE_DIR`，再设置完整版本链接：
+
+```sh
+test ! -e /opt/mvp/current
+test ! -L /opt/mvp/current
+test ! -e /opt/mvp/current.next
+ln -s "$RELEASE_DIR" /opt/mvp/current.next
+mv -T /opt/mvp/current.next /opt/mvp/current
+install -d -m 0755 /etc/systemd/system/mvp-platform.service.d
+test ! -e /etc/systemd/system/mvp-platform.service.d/40-muse-release.conf
+cat > /etc/systemd/system/mvp-platform.service.d/40-muse-release.conf <<'CONF'
+[Service]
+ExecStart=
+ExecStart=/usr/bin/env MVP_DB=/opt/mvp/mvp.db PORT=18080 /usr/bin/python3 /opt/mvp/current/app/server.py
+CONF
+systemctl daemon-reload
 systemctl restart mvp-platform
 systemctl is-active mvp-platform
 curl --fail --silent --show-error http://127.0.0.1:18080/api/task-definition
 ```
 
-保存旧代码允许直接文件复制；复制活跃数据库必须使用 Backup API。重启期间网络中断可能使节点无法判断完成结果，须已具备完成幂等才能发布相关变更。
+保留原 unit 的用户、EnvironmentFile、工作目录和其他约束；发布前审查它们是否适配新目录。显式固定 DB/端口，凭据仍来自原环境文件。`LEGACY_ACCOUNT` 的实际值需完成台账核对后纳入同一次批准配置变更，不在手册中猜写。
 
-## 5. 上线验证
+新版本首次连接只新增表和索引，不改变旧表字段；迁移失败不继续放流。后续版本切换先保存 `readlink -f /opt/mvp/current`，以同一文件系统上的临时链接加 `mv -T` 原子替换 current，再重启。不要逐个复制运行中的静态文件。
+
+## 5. 放流前验证
 
 ```sh
+curl --fail --silent --show-error http://127.0.0.1:18080/static/app.js >/dev/null
 python3 scripts/smoke.py --url https://ifif.1mindtech.com
 ssh bravo-hk 'systemctl is-active mvp-platform nginx'
-ssh bravo-hk 'journalctl -u mvp-platform -n 80 --no-pager'
 ```
 
-日志只在受控终端核对，敏感字段脱敏后才能归档。随后由卢贝配合自主节点和提醒节点逐一验证：单个合成任务、claim 响应丢失重试、finish 响应丢失重试、暂停新领取、人工验收。凭据从安全来源注入，不放命令行、历史或截图。
-
-证据必须包含版本、节点、任务 ID、批准卡情况、结果一致性和测试时间。公开 GET 通过不等于节点全链路通过。全部完成后恢复新派发，再更新基线哈希与发布记录。
+本机浏览器检查页面、连接、任务详情、图标和表单；服务器受控查看日志。每个真实节点运行一张合成任务，核对 claim 响应丢失重试、finish 重试、暂停拦截、人工验收。请求只使用测试任务，凭据不放 URL、命令参数或截图。公开 GET 通过不能替代节点流程。完成后更新全包漂移检查及正式发布记录，再恢复新派发。
 
 ## 6. 代码回滚
 
-触发条件：新版本服务不能启动、出现新增接口不兼容或新错误，且定位为代码回退可恢复的问题。先暂停新派发；保留故障代码、日志与当前 DB 快照。
+新代码无法启动、兼容性异常或新增回归时，保持停派，保存当前 DB 一致性快照及错误证据。**代码回滚不覆盖数据库**，保留新任务和产物。
 
-仅当 schema 与旧版本兼容时，在同一 `RELEASE_DIR` 执行：
+首次切换回原单文件：确认当前 drop-in 确为本次创建，将它移动到受限回滚目录（不删除其他配置），daemon-reload 并重启原 unit。命令中的备份位置必须唯一：
 
 ```sh
-test -f "$RELEASE_DIR/server.py.before"
-install -o yara -g "$(id -gn yara)" -m 0644 \
-  "$RELEASE_DIR/server.py.before" /opt/mvp/server.py.rollback
-mv /opt/mvp/server.py.rollback /opt/mvp/server.py
+mv /etc/systemd/system/mvp-platform.service.d/40-muse-release.conf \
+  "$BACKUP_DIR/40-muse-release.conf.disabled"
+systemctl daemon-reload
 systemctl restart mvp-platform
 systemctl is-active mvp-platform
-curl --fail --silent --show-error http://127.0.0.1:18080/api/task-definition
 ```
 
-**回滚代码不覆盖数据库**，保留上线期间的新任务与结果。回退到已知有并发/幂等缺陷的版本时保持停派状态，核对执行中任务，不能直接恢复自动化。
+current 链接可保留用于调查；原 unit 继续运行原 `/opt/mvp/server.py`。本轮新增表对原 schema 读取兼容，但旧代码不维护 executions/events；回退期间只能停派与核对，不能恢复自动接单后再直接切回新版。若旧代码已继续写入，必须先核对记录差异和执行状态。
 
-## 7. 数据恢复是独立事故操作
+后续包到包回滚：恢复已记录的 previous 链接后重启，不更换 DB。每次迁移都需重新评估旧代码兼容，不能把本轮增量兼容当永久承诺。
 
-不能因代码错误自动恢复旧数据库。必须由负责人明确批准恢复时点与允许的数据损失，保留当前 DB 的一致性快照，暂停派发并停止写入，确认没有旧进程持有连接。
+## 7. 数据恢复独立处理
 
-先在隔离路径用 `restore-check` 验证选定快照，再核对任务差异和回补方案。由事故操作单指定切换路径、owner/mode、旧 DB 及 WAL/SHM/journal 的保留位置和验证步骤。没有这些信息，本手册刻意不提供“一键覆盖生产 DB”命令。
+只有负责人明确批准恢复时点和可接受数据损失后，才能处理 DB 恢复。先保留当前快照、停派停写、确认无旧进程连接，隔离验证目标快照，比较并制定新任务回补方案。事故操作单明确文件路径、owner/mode、WAL/SHM/journal 保留与切换步骤。没有这些信息不提供一键覆盖生产 DB。
 
-验收同时检查服务、读写契约、任务与结果数量、节点旧结果处理。数据恢复失败应保持停派，不反复覆盖尝试。
-
-## 官方依据
-
-SQLite Online Backup API 可从活跃库取得一致性快照；Python `Connection.backup` 是此处使用的接口：
-
-- <https://www.sqlite.org/backup.html>
-- <https://docs.python.org/3.10/library/sqlite3.html#sqlite3.Connection.backup>
+依据：Python `sqlite3.Connection.backup` 与 SQLite Online Backup API。源码和普通配置可以复制；活跃数据库使用一致性快照。
