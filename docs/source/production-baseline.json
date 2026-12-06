@@ -1,0 +1,16 @@
+{
+  "source": "/opt/mvp/server.py",
+  "host_alias": "bravo-hk",
+  "copied_on": "2026-12-06",
+  "copy_time_note": "历史同步的秒级时间未记录；以下为本轮再次核对时间。",
+  "verified_at_utc": "2026-12-06T15:19:05Z",
+  "sha256": "06aa1ed0b045130cb7ded1d0f022412078a3b96d7e48119850a9e9f57ae6be44",
+  "bytes": 20527,
+  "python": "3.10.12",
+  "service": "mvp-platform",
+  "database": "/opt/mvp/mvp.db",
+  "environment_file": "/opt/mvp/.env",
+  "public_origin": "https://ifif.1mindtech.com",
+  "remote_modified": false,
+  "credentials_or_database_copied": false
+}

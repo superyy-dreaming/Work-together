@@ -1,0 +1,124 @@
+{
+  "recorded_at_utc": "2026-12-06T15:25:01.747973+00:00",
+  "source_sha256": "06aa1ed0b045130cb7ded1d0f022412078a3b96d7e48119850a9e9f57ae6be44",
+  "reports": [
+    {
+      "timestamp_utc": "2026-12-06T15:24:32.287749+00:00",
+      "python": "3.10.17",
+      "suite": "baseline",
+      "tests": 8,
+      "success": true,
+      "failures": [],
+      "errors": [],
+      "skipped": 0,
+      "expected_failures": 0,
+      "empty_groups": []
+    },
+    {
+      "timestamp_utc": "2026-12-06T15:24:32.289937+00:00",
+      "python": "3.10.17",
+      "suite": "regressions",
+      "tests": 6,
+      "success": false,
+      "failures": [
+        "tests.test_regressions.RegressionTests.test_R01_paused_node_cannot_claim",
+        "tests.test_regressions.RegressionTests.test_R02_other_account_cannot_claim_assigned_task",
+        "tests.test_regressions.RegressionTests.test_R03_executor_cannot_bypass_acceptance",
+        "tests.test_regressions.RegressionTests.test_R04_duplicate_finish_is_successful_and_immutable",
+        "tests.test_regressions.RegressionTests.test_R05_concurrent_claim_has_one_winner",
+        "tests.test_regressions.RegressionTests.test_R06_recreating_node_does_not_rotate_credentials"
+      ],
+      "errors": [],
+      "skipped": 0,
+      "expected_failures": 0,
+      "empty_groups": []
+    },
+    {
+      "timestamp_utc": "2026-12-06T15:24:32.246098+00:00",
+      "python": "3.10.17",
+      "suite": "tooling",
+      "tests": 7,
+      "success": true,
+      "failures": [],
+      "errors": [],
+      "skipped": 0,
+      "expected_failures": 0,
+      "empty_groups": []
+    },
+    {
+      "timestamp_utc": "2026-12-06T15:24:32.159670+00:00",
+      "python": "3.13.3",
+      "suite": "baseline",
+      "tests": 8,
+      "success": true,
+      "failures": [],
+      "errors": [],
+      "skipped": 0,
+      "expected_failures": 0,
+      "empty_groups": []
+    },
+    {
+      "timestamp_utc": "2026-12-06T15:24:32.123147+00:00",
+      "python": "3.13.3",
+      "suite": "regressions",
+      "tests": 6,
+      "success": false,
+      "failures": [
+        "tests.test_regressions.RegressionTests.test_R01_paused_node_cannot_claim",
+        "tests.test_regressions.RegressionTests.test_R02_other_account_cannot_claim_assigned_task",
+        "tests.test_regressions.RegressionTests.test_R03_executor_cannot_bypass_acceptance",
+        "tests.test_regressions.RegressionTests.test_R04_duplicate_finish_is_successful_and_immutable",
+        "tests.test_regressions.RegressionTests.test_R05_concurrent_claim_has_one_winner",
+        "tests.test_regressions.RegressionTests.test_R06_recreating_node_does_not_rotate_credentials"
+      ],
+      "errors": [],
+      "skipped": 0,
+      "expected_failures": 0,
+      "empty_groups": []
+    },
+    {
+      "timestamp_utc": "2026-12-06T15:24:32.045680+00:00",
+      "python": "3.13.3",
+      "suite": "tooling",
+      "tests": 7,
+      "success": true,
+      "failures": [],
+      "errors": [],
+      "skipped": 0,
+      "expected_failures": 0,
+      "empty_groups": []
+    }
+  ],
+  "token_contrast": {
+    "text": 15.8,
+    "muted": 5.74,
+    "accent": 5.19,
+    "success": 6.64,
+    "warning": 6.58,
+    "danger": 5.73,
+    "control": 3.24,
+    "focus": 4.88,
+    "selected": 13.89,
+    "disabled": 5.24
+  },
+  "lifecycle": {
+    "time_utc": "2026-12-06T15:23:14.982577+00:00",
+    "start_stop_restart": "pass",
+    "synthetic_nodes": 2,
+    "synthetic_tasks": 3,
+    "restored": {
+      "verified": true,
+      "integrity": "ok",
+      "tables": {
+        "tasks": 3,
+        "usage": 0,
+        "nodes": 2,
+        "node": 0
+      },
+      "logical_sha256": "fd4f502348dd9b8dfb1572429c95422d952c435ef7e2777b0448fa3b1495b64d"
+    }
+  },
+  "release_gate": "blocked_by_6_known_regressions",
+  "production_changed": false,
+  "new_console_implemented": false
+}
