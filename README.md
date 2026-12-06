@@ -2,7 +2,7 @@
 
 公司内部的账号任务控制台，服务于发布者、验收人和运维人员。管理纯文本任务、执行记录、接单开关和上报用量，不做积分或结算。
 
-**本地已完成工作台重设计、6 项原有缺陷修复及执行记录基础。尚未部署生产，真实 Muse 节点兼容性仍待逐一联调。** 证据见 [本轮交付](docs/delivery-console.md)；[准备阶段记录](docs/delivery.md)保留原始状态。
+**2026-12-07 已发布工作台重设计、6 项原有缺陷修复及执行记录基础。旧入口真实节点已完成发布前后任务链路；Alpha 提醒模式的人工执行仍待联调，零批准卡未核实。** 证据见 [生产发布记录](docs/release-2026-12-07.md)；[本地开发交付](docs/delivery-console.md)和[准备阶段记录](docs/delivery.md)保留原始阶段状态。
 
 ## 启动与验证
 
@@ -72,7 +72,7 @@ docs/source/                  原始资料与生产基线指纹
 
 本仓库统一维护平台与网站；卢贝负责账号接入、授权验证及真实节点联调。原始文档仅是参考，不是生产修改授权。
 
-线上 SSH：`bravo-hk`；旧应用 `/opt/mvp/server.py`；数据库 `/opt/mvp/mvp.db`；环境文件 `/opt/mvp/.env`；服务 `mvp-platform`；nginx 反代 18080。本轮未改动它们。
+线上 SSH：`bravo-hk`；生产入口 `/opt/mvp/current/app/server.py`，current 指向完整版本目录。原 `/opt/mvp/server.py` 保留用于代码回退。数据库 `/opt/mvp/mvp.db`、环境文件 `/opt/mvp/.env`、服务 `mvp-platform` 与 nginx 反代 18080 保持原路径；systemd 通过独立 drop-in 切换入口。
 
 ```sh
 python3 scripts/check_drift.py
@@ -80,4 +80,4 @@ python3 scripts/check_drift.py
 
 发布前重新核对指纹；有 Git 远端时先 fetch，冲突保留双方并确认处理方案。当前未创建远端。发布包验收与生产发布是两个独立步骤，详见 [runbook](docs/runbook.md)。
 
-下一步：**真实节点验证领取与回传 → 停止核对及安全重派 → 控制台持续完善 → 鉴权定型与用量自动化**。
+下一步：**补齐 Alpha 人工联调及旧入口实名台账 → 停止核对及安全重派 → 控制台持续完善 → 鉴权定型与用量自动化**。

@@ -11,6 +11,7 @@ from scripts import dev
 from scripts.common import load_app
 from scripts.package import source_files
 from scripts.sqlite_backup import restore_check, snapshot
+from scripts.check_drift import matches
 
 
 class ToolingTests(unittest.TestCase):
@@ -29,6 +30,20 @@ class ToolingTests(unittest.TestCase):
                              ("test-token", "test-handle", 18180))
             self.assertEqual(app.LEGACY_ACCOUNT, "")
             self.assertEqual({key: os.environ[key] for key in inherited}, inherited)
+
+    def test_drift_requires_whole_release_and_running_entry(self):
+        expected = {"mode": "package", "files": {"app/server.py": "source", "app/static/app.js": "js"},
+                    "entry": "/opt/mvp/current/app/server.py", "release": "/opt/mvp/releases/example",
+                    "manifest_sha256": "manifest"}
+        actual = {**expected, "services": {"mvp-platform": "active", "nginx": "active"},
+                  "unexpected": []}
+        self.assertTrue(matches(expected, actual))
+        for change in ({"files": {"app/server.py": "source"}},
+                       {"entry": "/opt/mvp/server.py"}, {"release": "/elsewhere"},
+                       {"manifest_sha256": "changed"}, {"unexpected": ["app/static/.env"]},
+                       {"services": {"mvp-platform": "failed", "nginx": "active"}}):
+            with self.subTest(change=change):
+                self.assertFalse(matches(expected, {**actual, **change}))
 
     def test_seed_preserves_data_and_credentials(self):
         directory = self.root / ".local/dev"

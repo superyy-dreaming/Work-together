@@ -1,8 +1,8 @@
-"""只读核对服务器源码、运行状态和基线；发现变化返回 2。"""
+"""只读核对生产入口及完整版本；发现变化返回 2，状态未知返回 1。"""
 import hashlib
 import json
 from pathlib import Path
-import re
+import shlex
 import subprocess
 import sys
 
@@ -10,33 +10,70 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.common import ROOT, SOURCE
 
+REMOTE_PROBE = r'''
+import hashlib,json,subprocess,sys
+from pathlib import Path,PurePosixPath
+expected=json.loads(sys.stdin.read())
+services={name:subprocess.run(["systemctl","is-active",name],capture_output=True,text=True).stdout.strip()
+          for name in ("mvp-platform","nginx")}
+report={"services":services,"remote_python":sys.version.split()[0],"files":{}}
+if expected["mode"]=="package":
+    current=Path("/opt/mvp/current").resolve(strict=True)
+    report["release"]=str(current)
+    report["manifest_sha256"]=hashlib.sha256((current/"release-manifest.json").read_bytes()).hexdigest()
+    for name in expected["files"]:
+        path=PurePosixPath(name)
+        if path.is_absolute() or ".." in path.parts or path.parts[0]!="app":
+            raise ValueError("invalid baseline path")
+        source=current/name
+        report["files"][name]=hashlib.sha256(source.read_bytes()).hexdigest() if source.is_file() and not source.is_symlink() else None
+    report["unexpected"]=[str(p.relative_to(current)) for p in (current/"app").rglob("*")
+        if p.is_file() and "__pycache__" not in p.parts and not p.name.startswith("._")
+        and str(p.relative_to(current)) not in expected["files"]]
+else:
+    report["files"]["app/server.py"]=hashlib.sha256(Path("/opt/mvp/server.py").read_bytes()).hexdigest()
+pid=subprocess.check_output(["systemctl","show","mvp-platform","-p","MainPID","--value"],text=True).strip()
+report["entry"]=None
+if pid!="0":
+    args=Path("/proc/"+pid+"/cmdline").read_bytes().split(b"\0")
+    report["entry"]=next((x.decode() for x in args if x.endswith(b"/server.py")),None)
+print(json.dumps(report))
+'''
+
+
+def matches(expected: dict, actual: dict) -> bool:
+    if (actual.get("files") != expected["files"]
+            or actual.get("services") != {"mvp-platform": "active", "nginx": "active"}
+            or actual.get("entry") != expected["entry"]):
+        return False
+    return expected["mode"] != "package" or (
+        actual.get("release") == expected["release"]
+        and actual.get("manifest_sha256") == expected["manifest_sha256"]
+        and not actual.get("unexpected"))
+
 
 def main() -> int:
-    baseline = json.loads((ROOT / "docs/source/production-baseline.json").read_text())
-    command = (
-        "sha256sum /opt/mvp/server.py; "
-        "python3 --version; "
-        "systemctl is-active mvp-platform nginx"
-    )
     try:
+        release_record = ROOT / "docs/source/production-release.json"
+        if release_record.exists():
+            expected = json.loads(release_record.read_text())
+        else:
+            baseline = json.loads((ROOT / "docs/source/production-baseline.json").read_text())
+            expected = {"mode": "single", "files": {"app/server.py": baseline["sha256"]},
+                        "entry": "/opt/mvp/server.py"}
         result = subprocess.run(
-            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "bravo-hk", command],
-            capture_output=True, text=True, timeout=25, check=True,
+            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "bravo-hk",
+             "python3 -c " + shlex.quote(REMOTE_PROBE)],
+            input=json.dumps(expected), capture_output=True, text=True, timeout=25, check=True,
         )
-        lines = result.stdout.strip().splitlines()
-        remote = lines[0].split()[0]
-        if not re.fullmatch(r"[0-9a-f]{64}", remote) or len(lines) != 4:
-            raise ValueError("远端输出格式异常，不能判断 drift")
-        report = {
-            "baseline_sha256": baseline["sha256"],
-            "remote_sha256": remote,
+        actual = json.loads(result.stdout)
+        report = {**actual,
             "candidate_sha256": hashlib.sha256(SOURCE.read_bytes()).hexdigest(),
-            "remote_matches_baseline": remote == baseline["sha256"],
-            "remote_python": lines[1], "services": lines[2:],
+            "remote_matches_baseline": matches(expected, actual),
         }
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0 if report["remote_matches_baseline"] else 2
-    except (OSError, subprocess.SubprocessError, ValueError, IndexError) as error:
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError) as error:
         print(f"核对失败，远端状态未知：{error}", file=sys.stderr)
         return 1
 
