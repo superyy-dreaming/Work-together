@@ -44,6 +44,9 @@ if expected.get("worker"):
     if worker_pid!="0":
         args=Path("/proc/"+worker_pid+"/cmdline").read_bytes().split(b"\0")
         report["worker"]["entry"]=next((x.decode() for x in args if x.endswith(b"/worker.py")),None)
+if expected.get("nginx"):
+    site=Path("/etc/nginx/sites-enabled/mvp").resolve(strict=True)
+    report["nginx"]={"path":str(site),"sha256":hashlib.sha256(site.read_bytes()).hexdigest()}
 print(json.dumps(report))
 '''
 
@@ -53,6 +56,7 @@ def matches(expected: dict, actual: dict) -> bool:
             or actual.get("services") != ({"mvp-platform": "active", "nginx": "active", "mvp-review": "active"}
                                           if expected.get("worker") else {"mvp-platform": "active", "nginx": "active"})
             or actual.get("worker") != expected.get("worker")
+            or actual.get("nginx") != expected.get("nginx")
             or actual.get("entry") != expected["entry"]):
         return False
     return expected["mode"] != "package" or (

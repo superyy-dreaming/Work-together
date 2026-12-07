@@ -23,6 +23,10 @@ class ToolingTests(unittest.TestCase):
         self.assertTrue(matches(expected, actual))
         self.assertFalse(matches(expected, {**actual, "worker": {"entry": "/wrong", "unit_sha256": "unit"}}))
         self.assertFalse(matches(expected, {**actual, "services": {"mvp-platform": "active", "nginx": "active", "mvp-review": "failed"}}))
+        protected = {**expected, "nginx": {"path": "/etc/nginx/sites-available/mvp", "sha256": "site"}}
+        self.assertTrue(matches(protected, {**actual, "nginx": protected["nginx"]}))
+        self.assertFalse(matches(protected, actual))
+        self.assertFalse(matches(protected, {**actual, "nginx": {"path": "/elsewhere", "sha256": "site"}}))
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="muse-tools-")

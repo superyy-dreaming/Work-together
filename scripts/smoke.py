@@ -24,8 +24,12 @@ def main() -> None:
             if path == "/":
                 if "算力共享平台" not in content.decode("utf-8"):
                     raise RuntimeError("页面内容不符合预期")
-            elif json.loads(content).get("task_types") != ["整理", "摘要", "改写"]:
-                raise RuntimeError("任务定义接口不兼容")
+            else:
+                definition = json.loads(content)
+                if (definition.get("task_types") != ["整理", "摘要", "改写", "生图"]
+                        or definition.get("image_protocol") != 1
+                        or definition.get("fields") != ["title", "details", "assignee"]):
+                    raise RuntimeError("任务定义缺失既有字段或生图协议")
             print(f"PASS GET {path}")
 
 
