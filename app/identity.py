@@ -163,6 +163,9 @@ class Migration:
                 raise ApiError(409, 'migration_unverified', '独立接入验证通过后才可退役')
             if row['state'] == 'retired':
                 return self.view(c)
+            slot = occupancy(c, row['account'])
+            if not self.control(c)['frozen'] or slot['running'] or slot['untracked']:
+                raise ApiError(409, 'retirement_busy', '退役前须冻结新派发并确认本账号执行已结束')
             if (data.get('old_hook_stopped') is not True or self.s.poll_handle
                     or hashlib.sha256(token.encode()).hexdigest() == row['admin_fingerprint']):
                 raise ApiError(409, 'credentials_not_retired', '需停止旧 hook、移除旧句柄并更换管理员令牌')
