@@ -285,7 +285,7 @@
     .settings-grid { grid-template-columns:minmax(0,1fr); }
     .brand { padding-left:8px; gap:8px; font-size:15px; }
     .brand-caption { font-size:10px; }
-    .account-table .optional-column { display:none; }
+
   }
   @media(max-width:899px) {
     :root { --sidebar:0px; }
@@ -391,3 +391,17 @@
 .onboarding-guide pre { white-space:pre; overflow:auto; overflow-wrap:normal; max-width:100%; font-size:14px; }
 .onboarding-guide pre:focus-visible, .guide-toc summary:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
 @media(max-width:767px) { .integration-guide { padding:24px 16px; } .onboarding-guide h1 { font-size:24px; } }
+
+@layer components {
+  .account-task-link { overflow-wrap:anywhere; text-align:left; }
+  .account-usage { min-width:0; }
+}
+@layer responsive {
+  @media (min-width:768px) and (max-width:1199px) {
+    .account-table, .account-table tbody { display:block; }
+    .account-table thead { display:none; }
+    .account-table tr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); padding:20px; border-bottom:1px solid var(--line); gap:16px; }
+    .account-table td { display:block; border:0; padding:0; min-width:0; }
+    .account-table td[data-label]::before { content:attr(data-label); display:block; color:var(--muted); font-size:12px; margin-bottom:4px; }
+  }
+}

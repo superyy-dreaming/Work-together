@@ -52,6 +52,8 @@ export const eventNames = {
   task_created: '发布了任务', task_claimed: '领取了任务', task_submitted: '提交了结果',
   task_accepted: '验收通过', node_created: '接入了账号', node_paused: '暂停接单',
   node_resumed: '恢复接单', credentials_rotated: '轮换了接入凭据',
+  legacy_identity_linked: '关联了旧入口身份', legacy_migration_verified: '验证了独立接入', legacy_retired: '退役了旧入口',
+  dispatch_frozen: '暂停了新派发', dispatch_resumed: '恢复了新派发',
   image_authorized: '确认了本次生图授权', image_uploaded: '上传了图片产物',
 };
 export function activity(events) {

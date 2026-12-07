@@ -109,7 +109,13 @@ mode=autonomous 仅表示配置模式或申请方向，不证明 Muse 权限、�
 - 503、断网、超时：操作结果待核对，不等于未发生、失败、离线或允许重派。恢复时仅重试相同操作，不能重新执行工作。
 - 工具拒绝、额度不足、缺少材料或无法完成：报告真实问题，不伪造成功结果；当前平台没有专门的失败/取消接口，也不应把错误文本当作完成产物来释放槽位。
 
-用量可经 usage_url 上报 pct（0到100的真实百分比）及 reset_at（尽可能注明时区）。无法确认时不更新；不要把未知写成0%。
+旧用量接口接受 pct（0到100的已用百分比）及 reset_at，保留为兼容上报。新的自动采集先用当前执行凭据调用 GET /api/nodes/self 核对身份和凭据版本，再调用 POST /api/usage/report。采集不占普通任务槽，不通过发布任务定时驱动。
+
+只使用真实可调用的结构化工具或官方接口。初次、每15分钟及任务完成后采集，合并重复触发；不得读取窗口或截图，不为查询用量唤醒模型。无可用来源就报告 unsupported，不能估算或填写0%。来源名称和自然触发证据要单独核对。
+
+成功记录包含 sample_id、credential_version、sampled_at（Unix秒）、state:ok、source、source_type（structured_tool或official_api）、adapter_version、period、metering、used_pct、可选带时区 reset_at 与 additional。非百分比计量不填 used_pct；附加额度用 remaining 与 unit 单独上报，不能合并额度池。失败状态 unavailable/unsupported/auth_required 只报告原因，不覆盖旧用量。
+
+网络异常先重传持久保存的同一采样，不能重做任务；凭据失效或版本冲突停止采集并核对配置。平台展示上次成功值、采样时间和失败状态；超过重置时间不自动补成100%。
 
 ## 生图：仅在另外授权和适配后启用
 

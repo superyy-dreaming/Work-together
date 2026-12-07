@@ -95,6 +95,23 @@ SCHEMA = (
         sha256 TEXT NOT NULL, alt TEXT NOT NULL, data BLOB NOT NULL,
         created REAL NOT NULL, mime TEXT NOT NULL, UNIQUE(task_id,slot))""",
     """INSERT OR IGNORE INTO schema_migrations VALUES(4, datetime('now'))""",
+    """CREATE TABLE IF NOT EXISTS identity_aliases(
+        alias TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES nodes(account), created REAL NOT NULL, actor TEXT NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS dispatch_control(
+        id INTEGER PRIMARY KEY CHECK(id=1), frozen INTEGER NOT NULL, allowed_dispatch TEXT,
+        version INTEGER NOT NULL, reason TEXT NOT NULL, updated REAL NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS legacy_migration(
+        id INTEGER PRIMARY KEY CHECK(id=1), account TEXT NOT NULL REFERENCES nodes(account), state TEXT NOT NULL,
+        started REAL NOT NULL, credential_version INTEGER NOT NULL, admin_fingerprint TEXT NOT NULL,
+        handle_fingerprint TEXT NOT NULL, verified_task TEXT, verified_at REAL, retired_at REAL, evidence TEXT, canary_dispatch TEXT)""",
+    """CREATE TABLE IF NOT EXISTS usage_samples(
+        account TEXT NOT NULL REFERENCES nodes(account), sample_id TEXT NOT NULL,
+        credential_version INTEGER NOT NULL, sampled_at REAL NOT NULL, received_at REAL NOT NULL,
+        state TEXT NOT NULL, source TEXT NOT NULL, adapter TEXT NOT NULL, payload TEXT NOT NULL,
+        digest TEXT NOT NULL, PRIMARY KEY(account,sample_id))""",
+    """CREATE INDEX IF NOT EXISTS usage_samples_latest ON usage_samples(account,credential_version,sampled_at DESC)""",
+    """INSERT OR IGNORE INTO schema_migrations VALUES(5, datetime('now'))""",
+
 )
 
 

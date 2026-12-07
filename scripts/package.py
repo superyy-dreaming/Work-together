@@ -16,6 +16,8 @@ from scripts.common import ROOT
 STATIC_SUFFIXES = {".css", ".js", ".html", ".svg", ".png", ".webp", ".ico", ".woff2"}
 PUBLIC_MARKDOWN = "app/static/muse-onboarding.md"
 DOCUMENT_FILES = (
+    "docs/account-unification.md",
+    "docs/delivery-account-unification.md",
     'README.md',
     'AGENTS.md',
     'PRODUCT.md',

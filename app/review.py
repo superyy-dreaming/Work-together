@@ -5,6 +5,7 @@ import math
 import secrets
 import time
 from app.domain import ApiError, account_name, text
+from app.identity import same
 
 
 def digest(value):
@@ -163,7 +164,7 @@ class Review:
                 raise ApiError(409, "review_missing", "历史任务请通过现有人工流程核对")
             row = self.current(c, job)
             executor = c.execute("SELECT executor FROM executions WHERE attempt_id=?", (job["attempt_id"],)).fetchone()[0]
-            if owner and owner.casefold() == executor.casefold():
+            if owner and same(c, owner, executor):
                 raise ApiError(403, "self_review", "执行者不能审核自己的结果")
             if row["status"] != "pending_acceptance":
                 raise ApiError(409, "review_closed", "当前任务已不在待验收状态")
@@ -252,7 +253,7 @@ class Review:
                 elif row["policy"] == "assisted" and row["publisher"] and checks["passed"]:
                     reviewer = c.execute("SELECT reviewer FROM publishers WHERE account=?", (row["publisher"],)).fetchone()[0]
                     executor = c.execute("SELECT executor FROM executions WHERE attempt_id=?", (job["attempt_id"],)).fetchone()[0]
-                    if executor.casefold() in (reviewer.casefold(), row["publisher"].casefold()):
+                    if any(same(c, executor, a) for a in (reviewer, row["publisher"])):
                         checks["note"] = "审核或发布身份与执行者相同，转管理员核对"
                     else:
                         state = "waiting_reviewer"
@@ -323,7 +324,7 @@ class Review:
         job = c.execute("SELECT * FROM review_jobs WHERE id=?", (event["job_id"],)).fetchone()
         executor = c.execute("SELECT executor FROM executions WHERE attempt_id=?",
                              (job["attempt_id"],)).fetchone()[0]
-        self_review = executor.casefold() in (p["reviewer"].casefold(), p["account"].casefold())
+        self_review = any(same(c, executor, a) for a in (p["reviewer"], p["account"]))
         if independent and self_review:
             raise ApiError(403, "self_review", "执行者与发布或审核身份相同，须管理员核对")
         return p, event, job, self_review

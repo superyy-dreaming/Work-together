@@ -144,6 +144,8 @@ class H(BaseHTTPRequestHandler):
             self.respond(service.images.read(token, path[12:]), content_type="image/png")
         elif path.startswith("/api/tasks/"):
             self.send_json(service.task_detail(token, unquote(path[11:])))
+        elif path == "/api/nodes/self":
+            self.send_json(service.node_self(token))
         elif path.startswith("/api/nodes/"):
             self.send_json(service.get_credentials(token, unquote(path[11:])))
         else:
@@ -165,6 +167,12 @@ class H(BaseHTTPRequestHandler):
             "/api/nodes/toggle": service.toggle,
             "/api/nodes/rotate": service.rotate,
             "/api/usage": service.usage,
+            "/api/usage/report": service.telemetry.report,
+            "/api/maintenance/dispatch": service.migration.configure,
+            "/api/migration/begin": service.migration.begin,
+            "/api/migration/canary": service.migration.canary,
+            "/api/migration/verify": service.migration.verify,
+            "/api/migration/retire": service.migration.retire,
             "/api/publishers": service.review.create_publisher,
             "/api/publishers/toggle": service.review.toggle_publisher,
             "/api/publishers/rotate": service.review.rotate_publisher,
@@ -185,7 +193,7 @@ class H(BaseHTTPRequestHandler):
         elif path.startswith("/api/reviews/"):
             with service.session() as connection:
                 service.review.principal(connection, token, reviewer=True)
-        elif path in ("/api/tasks/claim", "/api/tasks/finish", "/api/tasks/images", "/api/usage",
+        elif path in ("/api/tasks/claim", "/api/tasks/finish", "/api/tasks/images", "/api/usage", "/api/usage/report",
                       "/api/verification/claim", "/api/verification/finish",
                       "/api/verification/evidence"):
             with service.session() as connection:

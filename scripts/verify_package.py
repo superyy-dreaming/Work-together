@@ -181,6 +181,15 @@ def smoke(directory: Path) -> None:
             if request("/api/images/" + artifact["id"]) != png:
                 raise RuntimeError("图片产物读取不一致")
             request("/api/tasks/accept", {"id": image_task["id"], "reviewed_images": [artifact["id"]]})
+            own = request('/api/nodes/self', auth=worker['exec_token'])
+            if own['account'] != worker['account'] or 'exec_token' in own:
+                raise RuntimeError('独立身份核对异常')
+            request('/api/usage/report', {'sample_id':'package-test', 'credential_version':own['credential_version'],
+                'sampled_at':time.time(), 'state':'ok', 'source':'package-synthetic', 'source_type':'structured_tool',
+                'adapter_version':'v1','period':'weekly','metering':'metered','used_pct':23}, worker['exec_token'])
+            model = request('/api/status')
+            if model['nodes'][0]['usage_status']['remaining_pct'] != 77:
+                raise RuntimeError('剩余用量计算异常')
             session = request("/api/verification/start", {
                 "account": worker["account"], "adapter": "package-smoke-v1",
                 "budget": "3 synthetic tasks", "scope_confirmed": True})

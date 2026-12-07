@@ -1,3 +1,4 @@
+import { executionCell, usageCell } from './account-status.js';
 import { h, icon, button, badge, heading, taskRows, empty, activity, field, accountLabel, dateText, modeNames, statusNames } from './ui.js';
 import { imageSection } from './task-images.js';
 import { autonomyPanel, publisherPanel, reviewPanel, qualificationBadge, workerStatus } from './governance.js';
@@ -72,7 +73,7 @@ function taskTable(data, selectedId) {
 export function detail(data, busy, state) {
   if (!data) return null;
   const task = data.task;
-  const entries = [['指定账号', accountLabel(task.assignee)], ['实际执行', task.executor ? accountLabel(task.executor) : '尚无执行记录'],
+  const entries = [['指定账号', accountLabel(task.assignee)], ['实际执行', task.canonical_executor ? `${accountLabel(task.canonical_executor)}${task.canonical_executor !== task.executor ? '（历史旧入口）' : ''}` : task.executor ? accountLabel(task.executor) : '尚无执行记录'],
     ['发布时间', dateText(task.created)], ['最后更新', dateText(task.updated)], ['任务 ID', task.id]];
   return h('aside', { class: 'detail-pane', 'aria-label': '任务详情' },
     h('div', { class: 'detail-heading' }, button('返回列表', 'close-detail', { class: 'text-button' }, 'arrow-left'),
@@ -123,20 +124,18 @@ export function tasks(state) {
 }
 
 export function accounts(model, busy, stale = false) {
-  const usage = new Map(model.usage.map((item) => [item.account, item]));
   if (!model.nodes.length) return h('div', {},
     h('div', { class: 'surface' }, empty('还没有接入账号', '先接入一个提醒模式账号，完成授权与联调。', 'people',
       button('接入账号', 'view', { 'data-view': 'settings', class: 'button button-primary' }))),
     legacyEvidence(model, stale));
   return h('section', {},
+    model.dispatch_control?.frozen ? h('p', { class: 'warning-copy', role: 'status' }, '正在维护接入：暂停新派发，原排队任务保留，已领取任务可继续回传。') : null,
     h('p', { class: 'connection-guide' }, '先看 Muse 联系，再看任务证据。接单开关只决定是否允许领取新任务。',
       h('span', { class: 'usage-caption' }, `以下状态截至 ${contactTime(model.updated_at)}；最近有联系表示 3 分钟内收到有效轮询。`)),
     h('div', { class: 'surface' }, h('table', { class: 'table account-table', 'aria-label': '执行账号与用量' },
-      h('thead', {}, h('tr', {}, ['账号', 'Muse 联系', '接单状态', '执行占用', '用量', '操作'].map((title, index) =>
-        h('th', { scope: 'col', class: index === 3 ? 'optional-column' : '' }, title)))),
+      h('thead', {}, h('tr', {}, ['账号', 'Muse 联系', '接单状态', '平台执行占用', '剩余用量', '操作'].map((title) =>
+        h('th', { scope: 'col' }, title)))),
       h('tbody', {}, model.nodes.map((node) => {
-        const value = usage.get(node.account);
-        const known = value && typeof value.pct === 'number' && value.pct >= 0 && value.pct <= 100;
         return h('tr', {},
           h('td', {}, h('div', { class: 'account-name' }, node.account), h('div', { class: 'small' }, modeNames[node.mode] || '模式未确认'), qualificationBadge(node.autonomy)),
           h('td', { 'data-label': 'Muse 联系' }, contactBadge(node.contact, stale),
@@ -144,14 +143,12 @@ export function accounts(model, busy, stale = false) {
             button('查看接入状态', 'connection', { class: 'text-button', 'data-account': node.account,
               'aria-label': `查看 ${node.account} 的接入状态` })),
           h('td', { 'data-label': '接单' }, h('span', { class: 'badge' }, node.accept_on ? '接单开启' : '已暂停')),
-          h('td', { class: 'optional-column', 'data-label': '执行' }, node.untracked_count ? '历史执行待核对' : node.running_count ? `${node.running_count} 项执行中` : '当前无执行'),
-          h('td', { 'data-label': '用量' }, h('span', { class: 'usage-value' }, known ? `${value.pct}%` : '未上报'),
-            h('span', { class: 'usage-caption' }, value ? `${value.source === 'node' ? '节点上报' : value.source === 'manual' ? '人工上报' : '来源未确认'} · ${dateText(value.reported, true)}` : '暂无可核验的用量数据'),
-            value ? h('span', { class: 'usage-caption' }, `重置：${dateText(value.reset_at)}`) : null),
+          h('td', { 'data-label': '平台执行占用' }, executionCell(node, stale)),
+          h('td', { 'data-label': '剩余用量' }, usageCell(node.usage_status, stale)),
           h('td', {}, button(busy.has(`toggle:${node.account}`) ? '正在更新…' : node.accept_on ? '暂停接单' : '恢复接单', 'toggle',
             { class: 'button button-small', 'data-account': node.account, 'data-enabled': node.accept_on ? '0' : '1', disabled: busy.has(`toggle:${node.account}`) })));
       })))),
-    h('p', { class: 'side-caption' }, '用量是上次上报值，不代表实时余额。暂停仅阻止新领取，不取消正在执行的任务。'),
+    h('p', { class: 'side-caption' }, '用量以最近采样为准；周期额度与附加额度不合并。采集不占执行槽，未知不按零计算。暂停仅阻止新领取。'),
     legacyEvidence(model, stale));
 }
 
@@ -219,8 +216,17 @@ export function settings(state) {
       h('span', { class: 'usage-caption' }, '配置创建成功和接单开启都不代表已连接。确认自主运行还需在 Muse 侧核实授权及批准卡。'),
       h('span', { class: 'usage-caption' }, `轮询记录自 ${contactTime(state.model.contact_tracking_since)} 启用，不补造此前记录。`)),
     h('div', { class: 'settings-grid' },
-      h('div', {}, existing, selectedNode ? h('div', { class: 'surface panel-body governance-container' }, autonomyPanel(selectedNode, state)) : null),
+      h('div', {}, existing, selectedNode?.migration ? migrationPanel(selectedNode) : null, selectedNode ? h('div', { class: 'surface panel-body governance-container' }, autonomyPanel(selectedNode, state)) : null),
       h('div', {}, create, publisherPanel(state))),
     h('p', { class: 'side-caption' }, h('a', { href: '/static/muse-onboarding.html', target: '_blank', rel: 'noopener' }, '新 Muse 接入指南'), ' · ', h('a', { href: '/static/integration.html', target: '_blank', rel: 'noopener' }, '查看验证与审核接入协议')),
     legacyEvidence(state.model, state.refreshError));
+}
+
+function migrationPanel(node) {
+  const migration = node.migration;
+  return h('section', { class: 'surface panel-body' }, h('h2', {}, '接入统一进度'),
+    h('p', {}, migration.state === 'retired' ? '已使用独立执行凭据，旧入口已退役。' : migration.state === 'verified' ? '独立链路已验证，等待停止旧 hook 和管理员凭据切换。' : '旧入口已停止新派发。请用本账号独立配置完成自然轮询、定向任务和验收。'),
+    h('p', { class: 'field-help' }, '当前联系证据来自独立入口；历史旧入口证据不算本次接入通过。'),
+    node.historical_contact ? h('p', { class: 'field-help' }, `历史入口最后联系：${dateText(node.historical_contact.last_poll_at)}`) : null,
+    node.historical_execution_evidence?.last_completed ? button('查看旧入口历史任务', 'detail', { class: 'text-button', 'data-id': node.historical_execution_evidence.last_completed.task_id }) : null);
 }

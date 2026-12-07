@@ -34,6 +34,9 @@ export function connectionConfig(credentials, node, origin) {
       qualification: node.autonomy?.state || 'unverified',
       requested_mode: node.autonomy?.requested_mode || node.mode,
     } } : {}),
+    ...(credentials.usage_collection ? { usage_collection: {
+      ...credentials.usage_collection, self_url: `${platform}/api/nodes/self`, report_url: `${platform}/api/usage/report`,
+    } } : {}),
     ...(credentials.image_generation ? { image_generation: {
       protocol: 1,
       poll_url: `${poll.href}${poll.search ? '&' : '?'}image_protocol=1`,

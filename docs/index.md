@@ -32,3 +32,6 @@
 内部：根 README、PRODUCT、DESIGN、AGENTS，及发布白名单中的维护文档。内部文档不放入 static，不通过 HTTP 提供。日志、数据库、凭据、原始用户资料不进入发布包。
 
 接入指南与下载版由同一 Markdown 生成。接口帮助页使用专项契约进行人工核对，改动关键流程时同时运行文档检查和真实 HTTP 契约测试，不宣称脚本可自动发现全部语义矛盾。
+
+- [账号统一与用量采集](account-unification.md)：规范身份、历史关联、执行占用和结构化采集协议。
+- [账号统一交付](delivery-account-unification.md)：实现、验证与外部接入门槛。
