@@ -104,3 +104,72 @@ class DocumentationHTTPTests(HTTPCase):
         self.assertEqual(self.request('POST','/api/tasks/finish',result,node['exec_token'])[0],200)
         self.assertEqual(self.task_state(task)['status'],'pending_acceptance')
         self.assertEqual(self.request('POST','/api/tasks/accept',{'id':task['id']},node['exec_token'])[0],401)
+
+
+class DocumentationRestartTests(unittest.TestCase):
+    def test_claimed_and_queued_tasks_survive_real_process_restart(self):
+        import os
+        import secrets
+        import socket
+        import sqlite3
+        import subprocess
+        import sys
+        import time
+        from urllib.request import Request, ProxyHandler, build_opener
+        from urllib.error import URLError
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / 'restart.db'
+            with socket.socket() as sock:
+                sock.bind(('127.0.0.1', 0))
+                port = sock.getsockname()[1]
+            admin = secrets.token_urlsafe(24)
+            env = dict(os.environ, MVP_DB=str(database), EXEC_TOKEN=admin,
+                       POLL_HANDLE=secrets.token_urlsafe(24), LEGACY_ACCOUNT='',
+                       PORT=str(port), PYTHONDONTWRITEBYTECODE='1')
+            opener = build_opener(ProxyHandler({}))
+            def request(path, data=None, token=admin):
+                req = Request(f'http://127.0.0.1:{port}' + path,
+                              data=json.dumps(data).encode() if data is not None else None,
+                              headers={'Authorization':'Bearer ' + token, 'Content-Type':'application/json'})
+                with opener.open(req, timeout=3) as response:
+                    return json.load(response)
+            def rows():
+                with sqlite3.connect(database) as c:
+                    return {name:list(c.execute('SELECT * FROM ' + name + ' ORDER BY 1'))
+                            for name in ('tasks','executions','nodes','task_contracts','events')}
+            with tempfile.TemporaryFile() as log:
+                process = None
+                def start():
+                    p = subprocess.Popen([sys.executable, str(ROOT/'app/server.py')], env=env,
+                                         stdout=log, stderr=log)
+                    for _ in range(100):
+                        try:
+                            request('/api/status')
+                            return p
+                        except URLError:
+                            if p.poll() is not None:
+                                raise RuntimeError('test process exited')
+                            time.sleep(.02)
+                    p.terminate(); p.wait(timeout=5)
+                    raise RuntimeError('test process did not start')
+                try:
+                    process = start()
+                    node = request('/api/nodes', {'account':'restart-docs@example.invalid'})
+                    running = request('/api/tasks', {'title':'运行中', 'details':'自包含测试', 'assignee':node['account']})
+                    queued = request('/api/tasks', {'title':'排队中', 'details':'保留队列', 'assignee':node['account']})
+                    claimed = request('/api/tasks/claim', {'dispatch_id':running['dispatch_id']}, node['exec_token'])
+                    before = rows()
+                    process.terminate(); process.wait(timeout=5)
+                    process = start()
+                    self.assertEqual(rows(), before)
+                    resumed = request('/api/tasks/claim', {'dispatch_id':running['dispatch_id']}, node['exec_token'])
+                    self.assertTrue(resumed['already_claimed'])
+                    self.assertEqual(resumed['attempt_id'], claimed['attempt_id'])
+                    result = {'dispatch_id':running['dispatch_id'], 'attempt_id':claimed['attempt_id'],
+                              'epoch':claimed['epoch'], 'result':'原执行的结果'}
+                    self.assertEqual(request('/api/tasks/finish', result, node['exec_token']), {'ok':True})
+                    self.assertEqual(request('/api/tasks/finish', result, node['exec_token']), {'ok':True})
+                    self.assertEqual(request(node['poll_url'])['dispatch_id'], queued['dispatch_id'])
+                finally:
+                    if process is not None and process.poll() is None:
+                        process.terminate(); process.wait(timeout=5)
