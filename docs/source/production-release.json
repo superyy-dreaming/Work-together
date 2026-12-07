@@ -2,10 +2,11 @@
   "mode": "package",
   "files": {
     "app/__init__.py": "cdc5a32a749ff8e9c3e173cc8506f8373d6ed26a1f3ebefbff64049e4e1493a0",
+    "app/presence.py": "c45647666177b894d30d083325dd3a902c390ecc205dd1efab8ad43fe6013eea",
     "app/server.py": "7ebc727f45839c8afb2ff7c6e2815008f4c98a75bd4f7ae0f9268d393a72aaac",
-    "app/service.py": "7052d9ff92b27731da7b66c7f2e4a31feee2a6c632197c3a6425e794841179f8",
+    "app/service.py": "a29f2b5e408c7ca66e3a276f63238d51ee5594a296ceef0eddb7f40575fe68eb",
     "app/static/api.js": "57652ba6522a7ce2810e4a9cb2a0b2359b36cd525189c62282c3c4ce1093ee89",
-    "app/static/app.js": "ea19cc210582a4f3a2b5d8b2fc6f1923bce4ddb48b5e211da7e63f50a730173e",
+    "app/static/app.js": "0dac3a1e7f223eead9c524694af897ab1ab290398f481161aa1e3a7cb376631d",
     "app/static/connection-config.js": "ce47bb8da909eed66537294150778ba4eca14f6e016408315844390f9861de20",
     "app/static/icons/LICENSE.txt": "da259c8bd0de62713ccdcf88910aebca810644f98c2c912bad814fc79ea778df",
     "app/static/icons/alert.svg": "32919054bf2d0856ca77c474b49137701766da94a701a1f1a4fb063aae9610ea",
@@ -27,14 +28,15 @@
     "app/static/icons/sync.svg": "3301bbcd87299dd029fe3a3fd4e07fc47caa518b3511f7f4ee01d43a11ed4924",
     "app/static/icons/three-bars.svg": "55a77c2e744f2139f18000cef9db49573a025e4ddc35db8bf95bfb18ca9fc73d",
     "app/static/icons/x.svg": "d48518fbcd53f6c3162de358192d295fde4a4b5df80fbe458d23c8cab7b97f1e",
-    "app/static/index.html": "315e991a24d4ba9b6c7b3516da2ff3eca5c63f84a11bde78b3338acf4419402b",
-    "app/static/styles.css": "6ae9e5d3f5042b92021a48150295a9cdbb1ed1f7a68797c7b21bac0fb24da024",
+    "app/static/index.html": "6c27e60507883feb17ad36839c32c764e8476dd284a0c2c5c622ebaff3688c09",
+    "app/static/node-contact.js": "414d695cb62d2da4937ba4aa3a2ad21265770d44c1d03450f6076793ff3c42fe",
+    "app/static/styles.css": "8de70ceb5a45a90e24c47fa1430525bb8f562c9689a762a5f51008e52ea40fa6",
     "app/static/ui.js": "f8a8a856317ac3ef2cd53633373ee1fff5ae48e988e9316ef7dda5ad4123ba0d",
-    "app/static/views.js": "7db85057421dfaf1787c16417622caaac6b87a20566862d0026cd42f64919e09",
-    "app/storage.py": "f6b3bf7882784bdbf40beb7845f8af260aa26dd99ce87acd33eb9ede410e9f2a"
+    "app/static/views.js": "ec2bdf7652dae90bd8dd09c2489ea9a15af10f8fbb5be0579ec09816a0a6c5cc",
+    "app/storage.py": "482811b99aa3b3d118b833528a484c28c2491f1159e7154a7752f2ea0d931813"
   },
   "entry": "/opt/mvp/current/app/server.py",
-  "release": "/opt/mvp/releases/20261207T000330Z-329231b",
-  "manifest_sha256": "8f819b9e795c34b677c47b9db980926b273103ba6a9a1212f3fe27a34b6f962d",
-  "commit": "329231bdc0671c59aa954cddff88cabd59b857ce"
+  "release": "/opt/mvp/releases/20261207T001601Z-397833c",
+  "manifest_sha256": "00b916248e3ebc4fab14fa9c1d80c7a1387b0b4c6681594497994406a9a978e6",
+  "commit": "397833ccafe48a16377a5c4266cf33c0913a3169"
 }
