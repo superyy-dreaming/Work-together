@@ -39,6 +39,7 @@ DOCUMENT_FILES = (
     'docs/release-2026-12-07.md',
     'docs/release-governance-2026-12-07.md',
     'docs/release-images-2026-12-07.md',
+    'docs/release-docs-2026-12-07.md',
     'docs/runbook.md',
     'docs/testing.md',
     'docs/source/api-contract-baseline.md',
