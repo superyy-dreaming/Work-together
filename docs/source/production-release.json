@@ -2,12 +2,16 @@
   "mode": "package",
   "files": {
     "app/__init__.py": "cdc5a32a749ff8e9c3e173cc8506f8373d6ed26a1f3ebefbff64049e4e1493a0",
+    "app/autonomy.py": "de2d1b231f27f9621f6733ef8ad04f52340d4bf1f3f8940d723c9681427ebde1",
+    "app/domain.py": "a34225d169c0272e99f9e5b064a77026b5540cbc3b7c4a9701719fe916ffcb2e",
     "app/presence.py": "c45647666177b894d30d083325dd3a902c390ecc205dd1efab8ad43fe6013eea",
-    "app/server.py": "7ebc727f45839c8afb2ff7c6e2815008f4c98a75bd4f7ae0f9268d393a72aaac",
-    "app/service.py": "a29f2b5e408c7ca66e3a276f63238d51ee5594a296ceef0eddb7f40575fe68eb",
+    "app/review.py": "bf2b36d6948412cc5cd5994873497450020522488d0c30c3417fd1a599ca6eb5",
+    "app/server.py": "1e032af2a79ae4483624ac340dd47a9e82ee78e9df139caf2ec5c6ed77a11922",
+    "app/service.py": "32208b934aa9f6399be912da0751467b59ba19bcba243550b83d587fa91515f1",
     "app/static/api.js": "57652ba6522a7ce2810e4a9cb2a0b2359b36cd525189c62282c3c4ce1093ee89",
-    "app/static/app.js": "0dac3a1e7f223eead9c524694af897ab1ab290398f481161aa1e3a7cb376631d",
-    "app/static/connection-config.js": "ce47bb8da909eed66537294150778ba4eca14f6e016408315844390f9861de20",
+    "app/static/app.js": "194bfc6c863b299c7207974cbc6fb9e44a34c19e5d19d72879f3a23724028cb5",
+    "app/static/connection-config.js": "31f2c531821b66b94f5593d28469b45fe9b148c96a5a6a9763cc6df9245d0902",
+    "app/static/governance.js": "04c01d47f6649b8bb8bec49f54a5d138eac8678ed65e79bad9870b2ceaddc556",
     "app/static/icons/LICENSE.txt": "da259c8bd0de62713ccdcf88910aebca810644f98c2c912bad814fc79ea778df",
     "app/static/icons/alert.svg": "32919054bf2d0856ca77c474b49137701766da94a701a1f1a4fb063aae9610ea",
     "app/static/icons/arrow-left.svg": "1960ff2552c4133cb1839c389fb595b86f5c6d20cefbc8f9a5f24de816c9ddd0",
@@ -28,15 +32,22 @@
     "app/static/icons/sync.svg": "3301bbcd87299dd029fe3a3fd4e07fc47caa518b3511f7f4ee01d43a11ed4924",
     "app/static/icons/three-bars.svg": "55a77c2e744f2139f18000cef9db49573a025e4ddc35db8bf95bfb18ca9fc73d",
     "app/static/icons/x.svg": "d48518fbcd53f6c3162de358192d295fde4a4b5df80fbe458d23c8cab7b97f1e",
-    "app/static/index.html": "6c27e60507883feb17ad36839c32c764e8476dd284a0c2c5c622ebaff3688c09",
+    "app/static/index.html": "e904420d9331e7bf5e5b9c66c37f655814933b043307f11cc5acc7f3357346b0",
+    "app/static/integration.html": "ea5053ce61cb379e2d1e45e58d9775f325648993e7c0fe5bf78233206d85c50e",
     "app/static/node-contact.js": "414d695cb62d2da4937ba4aa3a2ad21265770d44c1d03450f6076793ff3c42fe",
-    "app/static/styles.css": "8de70ceb5a45a90e24c47fa1430525bb8f562c9689a762a5f51008e52ea40fa6",
+    "app/static/styles.css": "d09b4d0722b80f79cb7a168fe7c43b7bead8b097eeec5d71e3820b1c7d0ba6ec",
+    "app/static/task-policy.js": "06e505747706eae75271c1ecf2128544b55b44d817f227959bc4b4326f3c9460",
     "app/static/ui.js": "f8a8a856317ac3ef2cd53633373ee1fff5ae48e988e9316ef7dda5ad4123ba0d",
-    "app/static/views.js": "ec2bdf7652dae90bd8dd09c2489ea9a15af10f8fbb5be0579ec09816a0a6c5cc",
-    "app/storage.py": "482811b99aa3b3d118b833528a484c28c2491f1159e7154a7752f2ea0d931813"
+    "app/static/views.js": "3e23f88440822c7b7dd661277b2aa9a02b09b432dd46dd913f2bc73e9365a1f3",
+    "app/storage.py": "1bfb2220791fec0e7037c515a934df214791d0adb2542eb3770f2f5a13ec1a81",
+    "app/worker.py": "bce996a43044ba6964810621417a48cb8960ee3caddfe1811c61d7e0277cf68e"
   },
   "entry": "/opt/mvp/current/app/server.py",
-  "release": "/opt/mvp/releases/20261207T001601Z-397833c",
-  "manifest_sha256": "00b916248e3ebc4fab14fa9c1d80c7a1387b0b4c6681594497994406a9a978e6",
-  "commit": "397833ccafe48a16377a5c4266cf33c0913a3169"
+  "release": "/opt/mvp/releases/20261207T005225Z-5fc5f78",
+  "manifest_sha256": "6faa94aebd068b4bc297129fca32fe629e554f59452ee66d89c4c210f18523d3",
+  "commit": "5fc5f780cb3f362112f105bc1e07baaae927d730",
+  "worker": {
+    "entry": "/opt/mvp/current/app/worker.py",
+    "unit_sha256": "1bc6c6c819f1bba1aebec626bc30f7211a47c4050fde02b8992684f64b96b300"
+  }
 }

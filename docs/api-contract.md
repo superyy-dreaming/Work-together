@@ -33,7 +33,7 @@ POST 要求 JSON 对象，正文最多 512 KiB；非 JSON 415，格式/字段无
 | `POST /api/nodes/toggle` | 管理员；`account,accept_on` | `{"ok":true}`，0/1 或布尔；既有执行可恢复领取及完成，不能新领；账号不存在 404 |
 | `POST /api/usage` | 节点/管理员；`pct,account?,reset_at?` | `{"ok":true}`；节点仅自己，管理员可指定；pct 有限数值 0–100；写入服务端时间和来源 node/manual |
 
-`mode` 是接入台账，不安装 hook，也不改变 Muse 授权。来源 `node` 仅表示节点提交，不能据此认定是官方自动采集。历史 usage 来源为 unknown。
+`mode` 不安装 hook，也不改变 Muse 授权。历史节点无新验证登记时保持原路径；新申请 autonomous 的节点以及主动建立验证会话的节点，需要通过资格门槛才能新领取生产任务。来源 `node` 仅表示节点提交，不能据此认定是官方自动采集。历史 usage 来源为 unknown。
 
 ## 状态与事务
 

@@ -8,7 +8,7 @@ python3 scripts/check.py --report .local/reports/result.json
 python3 scripts/check_frontend.py
 ```
 
-`check.py` 可用 `--suite baseline|regressions|reliability|tooling`；默认全部执行，拒绝空组、skip 和 expectedFailure。Node.js 仅用于开发机前端检查，服务器仍为纯 Python。
+`check.py` 可用 `--suite baseline|regressions|reliability|tooling|review|autonomy`；默认全部执行，拒绝空组、skip 和 expectedFailure。Node.js 仅用于开发机前端检查，服务器仍为纯 Python。
 
 `check_frontend.py` 同时执行 `tests/frontend/*.test.mjs`，使用 Node 内置测试模块验证完整配置、账号隔离、地址及剪贴板成功/失败语义。正式打包会运行这组检查；生产不需要 Node.js。
 
@@ -17,7 +17,9 @@ python3 scripts/check_frontend.py
 | baseline | 8 项原接口鉴权、发布/轮询/领取/回传/验收、暂停轮询及公开资源 |
 | regressions | 6 项原缺陷断言，全部必须通过 |
 | reliability | 跨身份回传/恢复拒绝、自然并发、单槽、重启恢复、完成重试、代次检查、轮换、全量统计/分页、输入与旧库升级 |
-| tooling | 环境隔离、样例保留、重建边界、WAL 快照、恢复摘要、打包边界和完整版本漂移检测 |
+| tooling | 环境隔离、样例保留、重建边界、WAL 快照、恢复摘要、打包边界、完整版本及 worker 漂移检测 |
+| review | 发布者隔离、审核身份、规则完整校验、事务回滚、通知确认、轮换、决定历史及并发 worker |
+| autonomy | 独立测试、当前凭据、自然触发证据、观察期、自报不能通过、暂停撤权及已领取任务收尾 |
 
 R01–R06 原版失败证据保留在 [准备交付](delivery.md)。原测试断言不反转、不放宽。R05 的调度 seam 仅在无事务保护的 SELECT 后等待；新实现已开启 `BEGIN IMMEDIATE`，另以 8 个不同节点抢同一任务、同一节点抢两任务的真实 HTTP 并发覆盖事务不变量。
 
@@ -31,7 +33,7 @@ python3 scripts/verify_package.py .local/releases/填入生成的文件名.tar.g
 /opt/homebrew/bin/python3.10 scripts/verify_package.py .local/releases/填入生成的文件名.tar.gz
 ```
 
-验包器拒绝链接、越界路径、未知文件、重复条目和错误哈希；写入新的临时目录，显式配置随机凭据与测试库，检查所有静态资源，再运行发布、领取、两次相同回传和验收。它不访问生产，也不会把合成数据写入现有开发库。`production_approved:false` 明确表示不能据此声称生产已获准发布。
+验包器拒绝链接、越界路径、未知文件、重复条目和错误哈希；写入新的临时目录，显式配置随机凭据与测试库，检查所有静态资源，再运行发布、领取、两次相同回传和验收，以及独立审核进程、发布者收件箱及验证任务领取。它不访问生产，也不会把合成数据写入现有开发库。`production_approved:false` 明确表示不能据此声称生产已获准发布。
 
 ## 页面验收
 
