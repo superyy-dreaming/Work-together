@@ -1,11 +1,12 @@
 # 开发、备份、发布与回滚
 
-生产操作必须有用户发布授权，并记录具体提交和验证结果；本手册本身不构成授权。新实现是 Python 包加静态资源，不能只覆盖原 `server.py`。
+生产操作必须有用户发布授权，并记录具体提交和验证结果；本手册本身不构成授权。当前是Python包、静态资源和审核过的内部文档，不能只覆盖原server.py。常规发布按本节及第10节执行；第4节首次安装及第6节原单文件回退只作历史说明，不用于当前生图版本直接回退。
 
 ## 1. 发布门槛与基线
 
 ```sh
 python3 scripts/check_drift.py
+python3 scripts/check_docs.py
 git status --short
 git remote -v
 python3 scripts/check.py
@@ -25,7 +26,7 @@ python3 scripts/verify_package.py .local/releases/填入文件名.tar.gz
 /opt/homebrew/bin/python3.10 scripts/verify_package.py .local/releases/填入文件名.tar.gz
 ```
 
-打包要求干净提交、全部回归和 ES module 语法通过。白名单包含 app 下 Python 模块、static 资源和图标许可，不含 DB、环境文件、日志、凭据和开发接口。manifest 记录文件 SHA-256 与提交。
+打包要求干净提交、全部回归和 ES module 语法通过。白名单包含app下Python模块、static资源、图标许可、指定的根README/规则/设计文档和docs维护文档。只公开一个指定接入Markdown，不放开任意.md文件。内部文档不含原始用户计划、DB、环境文件、日志、凭据和开发接口。manifest 记录文件 SHA-256 与提交。
 
 `deployable:true` 仅代表代码构建门槛已过；仍有 `production_approved:false`，不能替代真实节点证据和发布授权。`--baseline-snapshot` 用于工作区候选检查，产生 `deployable:false`，不得部署。
 
@@ -62,7 +63,7 @@ python3 /opt/mvp-tools/scripts/sqlite_backup.py restore-check \
 
 必须得到 integrity=ok、逻辑摘要一致、verified=true。失败停止，不能直接 cp 活跃 DB。记录时间、源代码版本、schema 版本、备份路径及报告。旧线上 timer 的直接复制逻辑尚未更换，应作为单独运维变更处理。
 
-## 4. 首次从单文件切换为版本目录
+## 4. 历史操作：首次从单文件切换为版本目录
 
 目标结构：
 
@@ -141,7 +142,7 @@ ssh bravo-hk 'systemctl is-active mvp-platform nginx'
 
 日志的起始时间使用带时区的时间或 `journalctl --since @<Unix秒>`。不要把 UTC 字符串去掉时区后交给服务器解析，否则可能读到切换前日志并误判本次发布异常。导出日志前遮蔽轮询句柄、令牌和客户端地址。
 
-## 6. 代码回滚
+## 6. 代码回滚的历史路径及限制
 
 新代码无法启动、兼容性异常或新增回归时，保持停派，保存当前 DB 一致性快照及错误证据。**代码回滚不覆盖数据库**，保留新任务和产物。
 
@@ -165,7 +166,7 @@ current 链接可保留用于调查；原 unit 继续运行原 `/opt/mvp/server.
 
 依据：Python `sqlite3.Connection.backup` 与 SQLite Online Backup API。源码和普通配置可以复制；活跃数据库使用一致性快照。
 
-## 8. 自主验证／审核版本的额外发布步骤
+## 8. 自主验证／审核版本的额外发布步骤（首次安装部分仅供追溯）
 
 此版本同时有 Web 与规则审核进程，必须以同一完整应用版本运行。发布前执行新 review、autonomy 测试组；验包器会实际创建审核作业并在独立 Python 进程验收，不能只检查语法。
 
@@ -209,3 +210,18 @@ nginx 的既有 `/` 限制不足以接收 4 MiB PNG 的 base64。保存原站点
 发布后合成冒烟须经公网 HTTPS 上传超过 1 MiB 的合成 PNG，验证代理限制、旧轮询跳过、生图领取、相同回传重试、私有读取及人工验收；测试账号随后暂停。不能把合成样本记为 Muse 模型产物或授权验证。
 
 旧版本不识别图片类型，会错误派发或验收图片任务。代码回滚前必须关闭外部入口、停止双服务并核对无生图 queued/running；保留所有图片与新增任务。存在生图活动时优先向前修复，不能自动切回旧版后放流。数据库恢复保持独立授权。协议与限制详见[生图说明](image-tasks.md)。
+
+## 10. 当前常规发布与文档同步
+
+适用于已经有Web、worker、图片能力的current版本。首次安装命令不能直接复用；存在的unit、nginx及稳定文档链接先核对，不覆盖未知内容。
+
+1. 先检查工作区与远端（有远端时fetch），运行文档检查、全套Python/前端检查、候选包双版本及服务器Python隔离验包。制作不含凭据的操作单，记录提交、包/manifest指纹、previous及当前配置指纹。
+2. 重新运行全包漂移检查，核对app及内部文档、Web/worker入口、nginx、unit和README链接。任何不符先比对，不能强行覆盖。
+3. 检查无queued/running任务后，同时停Web与worker，停服后再次核对；若有活动任务，恢复服务并停止切换，不更改其状态。
+4. 在服务器用SQLite Backup API取得一致性快照并验证隔离恢复，包括图片BLOB。不下载生产DB或环境文件。
+5. 将经验证包解至全新release目录；核对文件清单、权限。文档更新不得产生数据库迁移或业务表变化。需要结构变更的版本遵循专项操作单。
+6. 原子切换current，依次恢复Web和worker。根README和维护文档在current中；稳定入口 `/opt/mvp/README.md` 指向 `/opt/mvp/current/README.md`。首次仅在路径不存在时创建；已经存在且不同则停止处理，不覆盖。
+7. 验证公开首页、协议页、指南HTML及Markdown，下载字节与源文件一致；内部 `/README.md`、`/docs/runbook.md`、遍历路径仍404。核对双服务、worker健康和所有文件指纹。纯文档发布不需要额外创建生产合成业务任务，真实HTTP全流程在隔离验包器完成。
+8. 更新生产指纹及独立发布记录，记录备份、previous、检查结果。实际发布记录本身晚于被发布版本，下一次发布再纳入包，不修改已经上线的release目录。
+
+文档发布回滚仅在本次与previous的schema和业务协议兼容时，将current切回记录的previous并恢复双服务，保留数据库、图片和新任务。README稳定链接随current自动恢复；若previous尚无README，首次操作单需提供受控的说明入口恢复方案或撤下本次新建链接，不能留下悬空链接。只撤销本次明确创建的链接，不动其他文件。图文功能版本向更老的非图片版本回退仍受第9节限制。

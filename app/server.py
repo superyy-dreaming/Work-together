@@ -114,9 +114,9 @@ class H(BaseHTTPRequestHandler):
             if (not relative or target.is_symlink() or not target.is_file()
                     or STATIC.resolve() not in target.resolve().parents
                     or any(part.startswith(".") for part in Path(relative).parts)
-                    or (target.suffix not in STATIC_SUFFIXES and target.name != "LICENSE.txt")):
+                    or (target.suffix not in STATIC_SUFFIXES and target.name != "LICENSE.txt" and relative != "muse-onboarding.md")):
                 raise ApiError(404, "not_found", "not found")
-            mime = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+            mime = "text/plain" if relative == "muse-onboarding.md" else mimetypes.guess_type(target.name)[0] or "application/octet-stream"
             self.respond(target.read_bytes(), content_type=mime + "; charset=utf-8")
         elif path.startswith("/poll/"):
             self.send_json(service.poll(unquote(path[6:]), parse_qs(parsed.query).get("image_protocol") == ["1"]))

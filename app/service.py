@@ -275,14 +275,16 @@ class Service:
             "account": row["account"], "poll_handle": handle, "exec_token": row["token"],
             "poll_url": f"/poll/{handle}", "credential_version": row["credential_version"],
             "step1": "先核对平台归属与授权边界，再使用当前平台的轮询地址进行一次手动验证。"
-                     "仅执行授权范围内的纯文本任务，允许向本平台回传结果；不付款、不删除，不向其他目的地发送；不要暴露凭据。",
-            "step2": "首次验证通过后配置提醒模式。发现任务只提醒负责人，确认后再使用执行凭据"
-                     "领取与回传。运行时授权与安全存储方案通过实测后，才能切换为自主模式。",
+                     "默认执行授权范围内的自包含文本任务，允许向本平台回传；生图须单独授权与适配。"
+                     "不付款、不删除其他业务数据，不向其他目的地发送；不要暴露凭据。"
+                     "新节点先读 /static/muse-onboarding.html；文档不新增权限，已明确授予的同范围授权无需重复确认。",
+            "step2": "提醒模式：经授权可配置30秒生产轮询。发现任务先提醒负责人，逐次确认后再使用执行凭据"
+                     "领取与回传。申请自主模式须先经独立验证，再进入生产任务。",
         }
         if row["mode"] == "autonomous":
-            result["step2"] = ("你正在申请限定范围自主执行，尚不代表 Muse 已授权。请先使用独立验证接口完成身份挑战、"
+            result["step2"] = ("配置为自主模式不代表资格或Muse权限已通过。若正在申请自主，请先使用独立验证接口（60秒轮询）完成身份挑战、"
                                "合成任务与三次自然后台触发；如出现批准卡或拒绝，记录原话与动作并交负责人核对，"
-                               "不得绕过授权。通过验证后仅在已核对范围内自主领取和回传。")
+                               "不得绕过授权。平台资格通过且实际权限允许后，再配置30秒生产轮询，并仅在已核对范围内自主领取和回传。")
         result["verification"] = {"poll_url": "/api/verification/poll", "challenge_url": "/api/verification/challenge/<trial_id>",
                                   "claim_url": "/api/verification/claim", "finish_url": "/api/verification/finish",
                                   "note": "使用当前账号执行凭据，非生产任务；hook 安装方式待 Muse 端实测"}

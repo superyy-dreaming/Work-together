@@ -17,3 +17,6 @@ dist/
 credentials*
 *.pem
 *.key
+
+.playwright-cli/
+output/playwright/

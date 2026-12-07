@@ -1,5 +1,7 @@
 # 接入配置一键复制
 
+> 历史记录：仅描述本文日期、提交及当时验证范围；测试数量、账号状态和待办不是当前状态。当前入口见[文档索引](index.md)与[接口契约](api-contract.md)。
+
 ## 改动范围
 
 “接入与设置”新增“复制全部接入配置”按钮，使用当前已读取账号的配置生成可读 JSON。包含 account、mode、accept_on、credential_version、platform_url、poll_url、poll_handle、exec_token、claim_url、finish_url、usage_url、step1、step2、install_instruction 共 14 项。

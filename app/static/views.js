@@ -221,6 +221,6 @@ export function settings(state) {
     h('div', { class: 'settings-grid' },
       h('div', {}, existing, selectedNode ? h('div', { class: 'surface panel-body governance-container' }, autonomyPanel(selectedNode, state)) : null),
       h('div', {}, create, publisherPanel(state))),
-    h('p', { class: 'side-caption' }, h('a', { href: '/static/integration.html', target: '_blank', rel: 'noopener' }, '查看验证与审核接入协议')),
+    h('p', { class: 'side-caption' }, h('a', { href: '/static/muse-onboarding.html', target: '_blank', rel: 'noopener' }, '新 Muse 接入指南'), ' · ', h('a', { href: '/static/integration.html', target: '_blank', rel: 'noopener' }, '查看验证与审核接入协议')),
     legacyEvidence(state.model, state.refreshError));
 }

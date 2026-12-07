@@ -14,6 +14,36 @@ if __package__ in (None, ""):
 from scripts.common import ROOT
 
 STATIC_SUFFIXES = {".css", ".js", ".html", ".svg", ".png", ".webp", ".ico", ".woff2"}
+PUBLIC_MARKDOWN = "app/static/muse-onboarding.md"
+DOCUMENT_FILES = (
+    'README.md',
+    'AGENTS.md',
+    'PRODUCT.md',
+    'DESIGN.md',
+    'docs/acceptance-and-verification.md',
+    'docs/agent-filesystem.md',
+    'docs/api-contract.md',
+    'docs/backlog.md',
+    'docs/console-wireframes.md',
+    'docs/delivery-console.md',
+    'docs/delivery-docs.md',
+    'docs/delivery-governance.md',
+    'docs/delivery-images.md',
+    'docs/delivery.md',
+    'docs/design-autonomy-and-review.md',
+    'docs/image-tasks.md',
+    'docs/index.md',
+    'docs/muse-onboarding.md',
+    'docs/release-2026-12-07-contact.md',
+    'docs/release-2026-12-07-copy-config.md',
+    'docs/release-2026-12-07.md',
+    'docs/release-governance-2026-12-07.md',
+    'docs/release-images-2026-12-07.md',
+    'docs/runbook.md',
+    'docs/testing.md',
+    'docs/source/api-contract-baseline.md',
+)
+
 
 
 def source_files(root: Path) -> list:
@@ -30,11 +60,17 @@ def source_files(root: Path) -> list:
             if path.is_file():
                 if path.name.startswith("._") or path.name == ".DS_Store":
                     continue
-                if (path.suffix not in STATIC_SUFFIXES and path.name != "LICENSE.txt") or any(
+                if (path.suffix not in STATIC_SUFFIXES and path.name != "LICENSE.txt" and path.relative_to(root).as_posix() != PUBLIC_MARKDOWN) or any(
                     part.startswith(".") for part in path.relative_to(static).parts
                 ):
                     raise ValueError(f"资源不在发布白名单：{path.name}")
                 files.append(path)
+    for name in DOCUMENT_FILES:
+        path = root / name
+        if path.exists() or path.is_symlink():
+            if any(parent.is_symlink() for parent in path.parents if parent != root and root in parent.parents):
+                raise ValueError("文档目录不可为符号链接")
+            files.append(path)
     for path in files:
         if path.is_symlink() or not path.is_file():
             raise ValueError("源码不存在或为符号链接")
@@ -47,6 +83,8 @@ def main() -> int:
                         help="仅生成明确标记不可部署的基线归档，不绕过正式发布门槛")
     args = parser.parse_args()
     if not args.baseline_snapshot:
+        if subprocess.run([sys.executable, str(ROOT / "scripts/check_docs.py")], cwd=ROOT).returncode:
+            return 1
         result = subprocess.run([sys.executable, str(ROOT / "scripts/check.py")], cwd=ROOT)
         if result.returncode:
             print("发布被阻断：全部回归尚未通过", file=sys.stderr)

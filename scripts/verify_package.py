@@ -19,7 +19,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scripts.package import STATIC_SUFFIXES
+from scripts.package import STATIC_SUFFIXES, DOCUMENT_FILES, PUBLIC_MARKDOWN
 
 OPENER = build_opener(ProxyHandler({}))
 
@@ -38,6 +38,8 @@ def unpack_verified(archive: Path, destination: Path) -> dict:
                     or any(part.startswith(".") for part in name.parts) or member.size > 4 * 1024 * 1024):
                 raise ValueError("包内路径、类型或大小无效")
             permitted = (member.name == "release-manifest.json"
+                         or member.name in DOCUMENT_FILES
+                         or member.name == PUBLIC_MARKDOWN
                          or len(name.parts) == 2 and name.parts[0] == "app" and name.suffix == ".py"
                          or name.parts[:2] == ("app", "static")
                          and (name.suffix in STATIC_SUFFIXES or name.name == "LICENSE.txt"))
@@ -52,6 +54,13 @@ def unpack_verified(archive: Path, destination: Path) -> dict:
                     "app/static/index.html", "app/static/app.js", "app/static/styles.css"}
         if not required <= payload.keys():
             raise ValueError("发布包缺少运行模块")
+        if PUBLIC_MARKDOWN in payload:
+            needed = {"README.md", "docs/muse-onboarding.md", "app/static/muse-onboarding.html"}
+            if not needed <= payload.keys():
+                raise ValueError("发布包缺少指南源文档或README")
+            source = payload["docs/muse-onboarding.md"]
+            if source != payload[PUBLIC_MARKDOWN] or hashlib.sha256(source).hexdigest().encode() not in payload["app/static/muse-onboarding.html"]:
+                raise ValueError("发布包的指南源码、下载和网页不同步")
         for name, data in payload.items():
             target = destination / name
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -96,6 +105,18 @@ def smoke(directory: Path) -> None:
                     request("/static/" + asset.relative_to(directory / "app/static").as_posix(), auth="")
             if b"<html" not in request("/", auth=""):
                 raise RuntimeError("首页内容异常")
+            if (directory / "docs/muse-onboarding.md").exists():
+                if request("/static/muse-onboarding.md", auth="") != (directory / "docs/muse-onboarding.md").read_bytes():
+                    raise RuntimeError("发布包的指南下载与正文不一致")
+                from urllib.error import HTTPError
+                for private in ("/README.md", "/docs/runbook.md", "/static/../README.md", "/static/docs/runbook.md"):
+                    try:
+                        request(private, auth="")
+                    except HTTPError as error:
+                        if error.code != 404:
+                            raise
+                    else:
+                        raise RuntimeError("内部文档不应公开：" + private)
             worker = request("/api/nodes", {"account": "package-smoke@example.invalid"})
             task = request("/api/tasks", {"title": "发布包测试", "details": "只整理合成文本"})
             if request("/api/status")["nodes"][0]["contact"]["state"] != "never":
