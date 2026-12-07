@@ -80,6 +80,7 @@ class MigrationTests(HTTPCase):
         verify = {'task_id': task['id'], 'natural_poll_confirmed': True, 'natural_poll_evidence': 'Synthetic test only'}
         self.assertEqual(self.request('POST', '/api/migration/verify', verify, self.admin)[0], 409)
         self.request('POST', '/api/tasks/accept', {'id': task['id']}, self.admin)
+        self.assertTrue(self.request('GET', '/api/status', token=self.admin)[1]['migration']['link_ready'])
         self.assertEqual(self.request('POST', '/api/migration/verify', verify, self.admin)[0], 200)
         self.assertEqual(self.request('POST', '/api/migration/retire', {'old_hook_stopped': True}, self.admin)[0], 409)
         previous = self.admin
@@ -92,6 +93,24 @@ class MigrationTests(HTTPCase):
         self.assertEqual(self.claim(task, self.admin)[1]['code'], 'admin_not_executor')
         self.assertEqual(self.claim(task, self.node_config['exec_token'])[0], 200)
         self.assertEqual(self.request('GET', '/api/status', token=self.admin)[0], 200)
+
+    def test_link_success_releases_normal_queue_without_claiming_natural_verification(self):
+        self.begin()
+        old_queue = self.task(self.node_config['account'])
+        canary = self.task(self.node_config['account'])
+        self.request('POST', '/api/migration/canary', {'dispatch_id': canary['dispatch_id']}, self.admin)
+        self.control(False)
+        self.assertEqual(self.request('GET', self.node_config['poll_url'])[1]['dispatch_id'], canary['dispatch_id'])
+        self.claim(canary, self.node_config['exec_token'])
+        self.finish(canary, self.node_config['exec_token'])
+        self.request('POST', '/api/tasks/accept', {'id': canary['id']}, self.admin)
+        self.assertEqual(self.request('GET', self.node_config['poll_url'])[1]['dispatch_id'], old_queue['dispatch_id'])
+        self.assertEqual(self.claim(old_queue, self.node_config['exec_token'])[0], 200)
+        migration = self.request('GET', '/api/status', token=self.admin)[1]['migration']
+        self.assertTrue(migration['link_ready'])
+        self.assertEqual(migration['state'], 'migrating')
+        self.assertIsNone(migration['verified_at'])
+        self.assertEqual(self.request('POST', '/api/migration/retire', {'old_hook_stopped': True}, self.admin)[0], 409)
 
     def test_unified_identity_cannot_self_review(self):
         old = self.task()

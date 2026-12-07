@@ -43,7 +43,7 @@ python3 scripts/collect_usage.py --config /受保护目录/本账号配置.json 
 
 - POST /api/maintenance/dispatch：管理员提交 frozen、当前 version、reason，可选 allowed_dispatch。乐观版本检查；冻结时禁止新领取，已有执行的重试和finish继续。只允许一个指定迁移账号的排队任务作为例外。
 - POST /api/migration/begin：管理员提交 account、confirm_same_identity:true。必须先冻结新派发，且旧/新身份无 running 或历史未追踪执行。重复同一目标幂等，不同目标拒绝。
-- 开始后旧入口只返回 has_task:false / code:legacy_retiring，不再领取；迁移账号只接指定验证任务，其他账号可解除冻结继续工作。原队列保留。
+- 开始后旧入口只返回 has_task:false / code:legacy_retiring，不再领取；迁移账号先只接指定验证任务，其他账号可解除冻结继续工作。原队列保留。定向验证经当前凭据实际执行并验收后，link_ready=true，独立账号恢复正常队列；这只证明任务链路，不等于自然触发核验或旧凭据退休。
 - POST /api/migration/canary：管理员绑定迁移之后创建的定向待领取任务 dispatch_id，一次只能绑定一项。原有业务任务不被替换、取消或变作验证任务。
 - POST /api/migration/verify：task_id、natural_poll_confirmed:true、natural_poll_evidence。必须有当前凭据至少两次普通入口轮询、迁移后由规范身份领取并验收的绑定任务；额外由负责人核对自然运行证据，服务器模拟请求不能算通过。
 - verify之后方可停止旧hook、更换管理员令牌、移除POLL_HANDLE，再 POST /api/migration/retire {old_hook_stopped:true}。退役检查新管理员指纹与原指纹不同、目标凭据版本未变。旧句柄返回410；管理员不再拥有执行身份；旧令牌对管理和执行均失效。

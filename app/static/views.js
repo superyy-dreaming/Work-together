@@ -225,7 +225,7 @@ export function settings(state) {
 function migrationPanel(node) {
   const migration = node.migration;
   return h('section', { class: 'surface panel-body' }, h('h2', {}, '接入统一进度'),
-    h('p', {}, migration.state === 'retired' ? '已使用独立执行凭据，旧入口已退役。' : migration.state === 'verified' ? '独立链路已验证，等待停止旧 hook 和管理员凭据切换。' : '旧入口已停止新派发。请用本账号独立配置完成自然轮询、定向任务和验收。'),
+    h('p', {}, migration.state === 'retired' ? '已使用独立执行凭据，旧入口已退役。' : migration.state === 'verified' || migration.link_ready ? '独立任务链路已通过，可以正常接单。旧 hook 停用及管理员凭据切换仍待核对。' : '旧入口已停止新派发。请用本账号独立配置完成自然轮询、定向任务和验收。'),
     h('p', { class: 'field-help' }, '当前联系证据来自独立入口；历史旧入口证据不算本次接入通过。'),
     node.historical_contact ? h('p', { class: 'field-help' }, `历史入口最后联系：${dateText(node.historical_contact.last_poll_at)}`) : null,
     node.historical_execution_evidence?.last_completed ? button('查看旧入口历史任务', 'detail', { class: 'text-button', 'data-id': node.historical_execution_evidence.last_completed.task_id }) : null);

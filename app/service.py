@@ -145,7 +145,7 @@ class Service:
             raise
         control = self.migration.control(connection)
         migration = self.migration.row(connection)
-        canary_only = bool(migration and migration['state'] == 'migrating' and migration['account'] == identity.account)
+        canary_only = bool(migration and migration['state'] == 'migrating' and not self.migration.link_ready(connection, migration) and migration['account'] == identity.account)
         canary = migration['canary_dispatch'] if canary_only else None
         row = connection.execute(
             """SELECT * FROM tasks WHERE status='queued'

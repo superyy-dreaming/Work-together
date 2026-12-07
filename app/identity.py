@@ -49,13 +49,24 @@ class Migration:
         row = self.row(c)
         if not row:
             return None
-        return {k: row[k] for k in ('account', 'state', 'started', 'verified_task', 'verified_at', 'retired_at', 'canary_dispatch')}
+        return {**{k: row[k] for k in ('account', 'state', 'started', 'verified_task', 'verified_at', 'retired_at', 'canary_dispatch')}, 'link_ready': self.link_ready(c, row)}
+
+    @staticmethod
+    def link_ready(c, row):
+        if not row or not row['canary_dispatch']:
+            return False
+        task = c.execute("""SELECT 1 FROM tasks t JOIN executions e ON e.dispatch_id=t.dispatch_id
+            JOIN node_settings n ON n.account=e.executor
+            WHERE t.dispatch_id=? AND t.assignee=? AND e.executor=? AND e.claimed>=?
+            AND t.status='accepted' AND n.credential_version=?""",
+            (row['canary_dispatch'], row['account'], row['account'], row['started'], row['credential_version'])).fetchone()
+        return bool(task)
 
     def guard(self, c, identity, dispatch=None):
         row = self.row(c)
         if row and identity.legacy:
             raise ApiError(409, 'legacy_retiring', '旧入口已停止新领取，请使用本账号独立配置；原执行仍可回传')
-        if row and row['state'] == 'migrating' and identity.account == row['account'] and (not dispatch or dispatch != row['canary_dispatch']):
+        if row and row['state'] == 'migrating' and not self.link_ready(c, row) and identity.account == row['account'] and (not dispatch or dispatch != row['canary_dispatch']):
             raise ApiError(409, 'migration_verification_pending', '先完成当前账号的定向接入验证，原排队任务保持不变')
         control = self.control(c)
         if control['frozen'] and (not dispatch or dispatch != control['allowed_dispatch']):
@@ -63,7 +74,7 @@ class Migration:
 
     def candidate(self, c, identity):
         row = self.row(c)
-        if row and row['state'] == 'migrating' and identity.account == row['account']:
+        if row and row['state'] == 'migrating' and not self.link_ready(c, row) and identity.account == row['account']:
             return row['canary_dispatch']
         return self.control(c)['allowed_dispatch']
 
