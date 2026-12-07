@@ -1,0 +1,28 @@
+[Unit]
+Description=Muse Together durable rule review worker
+After=local-fs.target mvp-platform.service
+
+[Service]
+Type=simple
+User=yara
+Group=yara
+WorkingDirectory=/opt/mvp
+Environment=MVP_DB=/opt/mvp/mvp.db
+Environment=EXEC_TOKEN=
+Environment=POLL_HANDLE=
+Environment=LEGACY_ACCOUNT=
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 /opt/mvp/current/app/worker.py
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/mvp
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

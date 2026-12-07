@@ -116,6 +116,33 @@ def smoke(directory: Path) -> None:
             evidence = request("/api/status")["nodes"][0]["execution_evidence"]["last_completed"]
             if evidence["task_id"] != task["id"] or not evidence["accepted_at"]:
                 raise RuntimeError("领取回传与验收证据异常")
+            publisher = request("/api/publishers", {"account": "publisher@example.invalid", "reviewer": "review@example.invalid"})
+            rule_task = request("/api/tasks", {
+                "title": "独立后台规则审核", "review_policy": "rules", "rules_authorized": True,
+                "rules": {"kind": "json_sort", "records": [{"id": 2}, {"id": 1}],
+                          "sort_key": "id", "direction": "asc"}}, publisher["publisher_token"])
+            request("/api/tasks/claim", {"dispatch_id": rule_task["dispatch_id"]}, worker["exec_token"])
+            request("/api/tasks/finish", {"dispatch_id": rule_task["dispatch_id"],
+                                          "result": '[{"id":1},{"id":2}]'}, worker["exec_token"])
+            # 独立进程读取持久作业；不调用浏览器，不依赖 Web 进程线程。
+            subprocess.run([sys.executable, str(directory / "app/worker.py"), "--once"],
+                           cwd=directory, env=dict(env, EXEC_TOKEN="", POLL_HANDLE=""),
+                           stdout=log, stderr=log, timeout=15, check=True)
+            reviewed = request("/api/tasks/" + rule_task["id"], auth=publisher["publisher_token"])
+            if reviewed["task"]["status"] != "accepted" or reviewed["review"]["job"]["decision"] != "rules":
+                raise RuntimeError("独立规则审核进程未完成验收")
+            event = request(publisher["inbox_poll_url"], auth="")
+            item = request("/api/reviews/claim", {"event_id": event["event_id"]}, publisher["review_token"])
+            request("/api/reviews/ack", {"event_id": event["event_id"], "receipt": item["receipt"]},
+                    publisher["review_token"])
+            session = request("/api/verification/start", {
+                "account": worker["account"], "adapter": "package-smoke-v1",
+                "budget": "3 synthetic tasks", "scope_confirmed": True})
+            polled = request("/api/verification/poll", auth=worker["exec_token"])
+            challenge = request("/api/verification/challenge/" + polled["trial_id"], auth=worker["exec_token"])
+            request("/api/verification/claim", challenge, worker["exec_token"])
+            if session["state"] == "verified":
+                raise RuntimeError("未采集证据却误判验证通过")
         finally:
             process.terminate()
             try:

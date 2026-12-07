@@ -120,11 +120,19 @@ class H(BaseHTTPRequestHandler):
             self.respond(target.read_bytes(), content_type=mime + "; charset=utf-8")
         elif path.startswith("/poll/"):
             self.send_json(service.poll(unquote(path[6:])))
+        elif path.startswith("/review-poll/"):
+            self.send_json(service.review.poll(unquote(path[13:])))
+        elif path == "/api/reviews/inbox":
+            self.send_json(service.review.inbox(token))
+        elif path == "/api/verification/poll":
+            self.send_json(service.autonomy.poll(token))
+        elif path.startswith("/api/verification/challenge/"):
+            self.send_json(service.autonomy.challenge(token, unquote(path[28:])))
         elif path == "/api/task-definition":
             self.send_json({"task_types": ["整理", "摘要", "改写"],
                             "fields": ["title", "details", "assignee"],
                             "constraints": "S级自包含纯文本，不支持附件。平台拒绝外部 HTTP(S) 链接；"
-                                           "禁止付款、删除、对外发送和执行命令，执行端仍须限制权限。"})
+                                           "允许向本平台回传结果；禁止付款、删除、向其他目的地发送和执行命令，执行端仍须限制权限。"})
         elif path == "/api/status":
             self.send_json(service.status(token))
         elif path == "/api/tasks":
@@ -147,14 +155,34 @@ class H(BaseHTTPRequestHandler):
             "/api/tasks/claim": service.claim,
             "/api/tasks/finish": service.finish,
             "/api/tasks/accept": service.accept,
+            "/api/tasks/revise": service.review.revise,
             "/api/nodes": service.create_node,
             "/api/nodes/toggle": service.toggle,
             "/api/nodes/rotate": service.rotate,
             "/api/usage": service.usage,
+            "/api/publishers": service.review.create_publisher,
+            "/api/publishers/toggle": service.review.toggle_publisher,
+            "/api/publishers/rotate": service.review.rotate_publisher,
+            "/api/reviews/claim": service.review.claim,
+            "/api/reviews/submit": service.review.submit,
+            "/api/reviews/ack": service.review.ack,
+            "/api/verification/start": service.autonomy.start,
+            "/api/verification/control": service.autonomy.control,
+            "/api/verification/evidence": service.autonomy.evidence,
+            "/api/verification/claim": service.autonomy.claim,
+            "/api/verification/finish": service.autonomy.finish,
         }
         if path not in routes:
             raise ApiError(404, "not_found", "not found")
-        if path in ("/api/tasks/claim", "/api/tasks/finish", "/api/usage"):
+        if path in ("/api/tasks", "/api/tasks/accept", "/api/tasks/revise"):
+            with service.session() as connection:
+                service.review.owner(connection, token)
+        elif path.startswith("/api/reviews/"):
+            with service.session() as connection:
+                service.review.principal(connection, token, reviewer=True)
+        elif path in ("/api/tasks/claim", "/api/tasks/finish", "/api/usage",
+                      "/api/verification/claim", "/api/verification/finish",
+                      "/api/verification/evidence"):
             with service.session() as connection:
                 service.identity(connection, token)
         else:

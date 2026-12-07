@@ -219,10 +219,17 @@ def serve() -> None:
                 super().do_POST()
 
     server = ThreadingHTTPServer(ADDRESS, LocalHandler)
+    worker = subprocess.Popen(
+        [sys.executable, str(ROOT / "app/worker.py")], cwd=ROOT,
+        env=dict(os.environ, MVP_DB=str(DEV / "mvp.db"), EXEC_TOKEN="", POLL_HANDLE="",
+                 LEGACY_ACCOUNT="", PORT="0", PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=""),
+    )
     try:
         write_json(DEV / "runtime.json", state)
         server.serve_forever(poll_interval=0.1)
     finally:
+        worker.terminate()
+        worker.wait(timeout=10)
         server.server_close()
         if runtime().get("instance") == state["instance"]:
             (DEV / "runtime.json").unlink()

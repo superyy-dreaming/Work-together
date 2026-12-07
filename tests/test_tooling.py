@@ -15,6 +15,15 @@ from scripts.check_drift import matches
 
 
 class ToolingTests(unittest.TestCase):
+    def test_worker_is_part_of_production_drift_baseline(self):
+        expected = {"mode": "package", "files": {}, "entry": "/app/server.py",
+                    "release": "/app", "manifest_sha256": "hash",
+                    "worker": {"entry": "/app/worker.py", "unit_sha256": "unit"}}
+        actual = {**expected, "services": {"mvp-platform": "active", "nginx": "active", "mvp-review": "active"}}
+        self.assertTrue(matches(expected, actual))
+        self.assertFalse(matches(expected, {**actual, "worker": {"entry": "/wrong", "unit_sha256": "unit"}}))
+        self.assertFalse(matches(expected, {**actual, "services": {"mvp-platform": "active", "nginx": "active", "mvp-review": "failed"}}))
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="muse-tools-")
         self.addCleanup(self.temporary.cleanup)

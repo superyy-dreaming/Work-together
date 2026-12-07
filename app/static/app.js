@@ -1,6 +1,8 @@
 import { request, setToken } from './api.js';
 import { h, dateText } from './ui.js';
 import { disconnected, overview, tasks, accounts, settings } from './views.js';
+import { governanceSubmit, governanceAction, trackGovernance, clearGovernance } from './governance.js';
+import { mountPolicy, policyPayload } from './task-policy.js';
 import { connectionConfig, writeClipboard } from './connection-config.js';
 
 const $ = (id) => document.getElementById(id);
@@ -82,6 +84,10 @@ function disconnect(showMessage = true) {
   detailRequest += 1;
   refreshRequest += 1;
   setToken('');
+  clearGovernance();
+  state.publisherCredentials = null; state.publisherCopyText = ''; state.publisherCopyError = '';
+  $('task-form').reset();
+  $('task-policy-fields').replaceChildren();
   Object.assign(state, { model: null, taskData: null, detail: null, credentials: null, credentialCopy: null, revealed: false, refreshing: false, refreshError: false, listLoading: false });
   state.busy.clear();
   document.querySelectorAll('dialog[open]').forEach((dialog) => dialog.close());
@@ -162,6 +168,7 @@ async function loadDetail(id, focus = true) {
 function navigate(view) {
   const next = Object.hasOwn(routes, view) ? view : 'overview';
   if (state.view !== next) {
+    state.publisherCredentials = null; state.publisherCopyText = ''; state.publisherCopyError = '';
     state.detail = null;
     detailRequest += 1;
     state.credentials = null;
@@ -188,6 +195,7 @@ function openTask() {
     ...state.model.nodes.map((node) => h('option', { value: node.account }, node.account)));
   if (state.model.nodes.some((node) => node.account === previous)) $('task-assignee').value = previous;
   $('task-error').textContent = '';
+  mountPolicy($('task-policy-fields'), state.model.role);
   $('task-dialog').showModal();
 }
 async function mutate(key, path, body, success) {
@@ -248,7 +256,7 @@ $('task-form').addEventListener('submit', async (event) => {
   const form = new FormData(event.currentTarget);
   try {
     await mutate('publish', '/api/tasks', {
-      title: form.get('title'), details: form.get('details'), assignee: form.get('assignee') || null,
+      title: form.get('title'), assignee: form.get('assignee') || null, ...policyPayload(form),
     }, async (result) => {
       $('task-dialog').close();
       $('task-form').reset();
@@ -288,6 +296,7 @@ $('rotate-form').addEventListener('submit', async (event) => {
 });
 $('content').addEventListener('submit', async (event) => {
   event.preventDefault();
+  if (await governanceSubmit(event, state, mutate, render, toast)) return;
   if (event.target.id === 'search-form') {
     const form = new FormData(event.target);
     Object.assign(state.filters, { q: String(form.get('q')).trim(), draft: String(form.get('q')),
@@ -316,12 +325,15 @@ $('content').addEventListener('submit', async (event) => {
   }
 });
 $('content').addEventListener('input', (event) => {
+  trackGovernance(event);
   if (event.target.id === 'task-search') state.filters.draft = event.target.value;
   if (event.target.id === 'node-account') state.nodeDraft.account = event.target.value;
 });
 $('content').addEventListener('change', (event) => {
+  if (trackGovernance(event)) render();
   if (event.target.id === 'node-mode') state.nodeDraft.mode = event.target.value;
   if (event.target.id === 'credential-account') {
+    clearGovernance(); state.governanceError = null;
     state.selectedAccount = event.target.value;
     state.credentials = null;
     state.credentialCopy = null;
@@ -340,6 +352,7 @@ document.addEventListener('click', async (event) => {
   const target = event.target.closest('[data-action]');
   if (!target || target.disabled) return;
   try {
+    if (await governanceAction(target, state, mutate, render, toast)) return;
     switch (target.dataset.action) {
       case 'connect': openConnect(); break;
       case 'refresh': await refresh(); break;
@@ -465,7 +478,7 @@ navigate(location.hash.slice(1));
 setInterval(() => {
   // 自动刷新仅在可见、空闲且未编辑/复制时运行，避免清除输入选区或展开的凭据。
   if (!state.model || state.refreshing || state.busy.size || state.view === 'tasks'
-      || document.hidden || document.querySelector('dialog[open], .manual-copy[open], .legacy-evidence[open]')
+      || document.hidden || document.querySelector('dialog[open], .manual-copy[open], .legacy-evidence[open], .governance-details[open], [data-governance][data-dirty=true]')
       || document.activeElement?.matches('input,textarea,select')
       || !window.getSelection()?.isCollapsed) return;
   refresh();

@@ -54,8 +54,8 @@
   <dialog id="connect-dialog" aria-labelledby="connect-heading">
     <form id="connect-form">
       <div class="dialog-heading"><h2 id="connect-heading">连接你的工作空间</h2><button type="button" class="icon-button" data-close="connect-dialog" aria-label="关闭连接窗口"><img src="/static/icons/x.svg" alt=""></button></div>
-      <p class="muted">输入管理员令牌，查看任务、管理账号并验收结果。令牌仅在当前页面内存中使用。</p>
-      <div class="field"><label for="admin-token">管理员令牌</label><input id="admin-token" name="token" type="password" autocomplete="off" required aria-describedby="connect-error"><p id="connect-error" class="field-error" role="alert"></p></div>
+      <p class="muted">输入管理员或发布者令牌。发布者仅能查看和验收自己的任务。令牌仅在当前页面内存中使用。</p>
+      <div class="field"><label for="admin-token">工作空间令牌</label><input id="admin-token" name="token" type="password" autocomplete="off" required aria-describedby="connect-error"><p id="connect-error" class="field-error" role="alert"></p></div>
       <div class="dialog-actions"><button type="button" class="button" data-close="connect-dialog">取消</button><button class="button button-primary" id="connect-submit">连接工作空间</button></div>
     </form>
   </dialog>
@@ -64,8 +64,9 @@
       <div class="dialog-heading"><h2 id="task-heading">发布任务</h2><button type="button" class="icon-button" data-close="task-dialog" aria-label="关闭发布窗口"><img src="/static/icons/x.svg" alt=""></button></div>
       <p class="muted">支持整理、摘要和改写。把材料与验收要求一起写清楚。</p>
       <div class="field"><label for="task-title">任务标题</label><input id="task-title" name="title" maxlength="160" required placeholder="例如：整理产品周会纪要"></div>
-      <div class="field"><label for="task-details">材料与验收要求</label><textarea id="task-details" name="details" rows="7" maxlength="50000" required placeholder="粘贴纯文本材料，说明产物需要包含的章节和格式。" aria-describedby="task-help"></textarea><p id="task-help" class="field-help">仅限自包含纯文本，不支持附件与外部链接。禁止付款、删除、对外发送和执行命令。</p></div>
+      <div class="field"><label for="task-details">材料与验收要求</label><textarea id="task-details" name="details" rows="7" maxlength="50000" required placeholder="粘贴纯文本材料，说明产物需要包含的章节和格式。" aria-describedby="task-help"></textarea><p id="task-help" class="field-help">仅限自包含纯文本，不支持附件与外部链接。允许回传本平台；禁止付款、删除、向其他目的地发送和执行命令。</p></div>
       <div class="field"><label for="task-assignee">执行账号</label><select id="task-assignee" name="assignee"><option value="">进入任务池，由可用账号领取</option></select></div>
+      <div id="task-policy-fields"></div>
       <p id="task-error" class="field-error" role="alert"></p>
       <div class="dialog-actions"><button type="button" class="button" data-close="task-dialog">取消</button><button class="button button-primary" id="task-submit">发布到任务池</button></div>
     </form>

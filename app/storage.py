@@ -39,6 +39,52 @@ SCHEMA = (
         first_seen REAL NOT NULL, last_seen REAL NOT NULL, poll_count INTEGER NOT NULL,
         PRIMARY KEY(source,account,credential_key))""",
     """INSERT OR IGNORE INTO schema_migrations VALUES(2, datetime('now'))""",
+    """CREATE TABLE IF NOT EXISTS publishers(
+        account TEXT PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL,
+        reviewer TEXT NOT NULL, reviewer_hash TEXT UNIQUE NOT NULL,
+        handle_hash TEXT UNIQUE NOT NULL, version INTEGER NOT NULL,
+        enabled INTEGER NOT NULL, created REAL NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS task_contracts(
+        task_id TEXT PRIMARY KEY REFERENCES tasks(id), publisher TEXT REFERENCES publishers(account),
+        policy TEXT NOT NULL, criteria TEXT NOT NULL,
+        criteria_version INTEGER NOT NULL, policy_version INTEGER NOT NULL, created REAL NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS review_jobs(
+        id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
+        attempt_id TEXT NOT NULL, result_digest TEXT NOT NULL,
+        criteria_version INTEGER NOT NULL, policy_version INTEGER NOT NULL,
+        state TEXT NOT NULL, checks TEXT, advice TEXT, decision TEXT, actor TEXT,
+        created REAL NOT NULL, updated REAL NOT NULL,
+        UNIQUE(task_id,attempt_id,result_digest,criteria_version,policy_version))""",
+    """CREATE INDEX IF NOT EXISTS review_pending ON review_jobs(state,created)""",
+    """CREATE TABLE IF NOT EXISTS review_decisions(
+        id TEXT PRIMARY KEY, job_id TEXT NOT NULL REFERENCES review_jobs(id),
+        decision TEXT NOT NULL, actor TEXT NOT NULL, created REAL NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS review_inbox(
+        id TEXT PRIMARY KEY, publisher TEXT NOT NULL REFERENCES publishers(account),
+        job_id TEXT NOT NULL REFERENCES review_jobs(id), kind TEXT NOT NULL,
+        receipt TEXT, acknowledged REAL, created REAL NOT NULL,
+        UNIQUE(job_id,kind))""",
+    """CREATE TABLE IF NOT EXISTS worker_health(
+        name TEXT PRIMARY KEY, last_seen REAL NOT NULL, state TEXT NOT NULL, code TEXT)""",
+    """CREATE TABLE IF NOT EXISTS autonomy_sessions(
+        id TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES nodes(account),
+        credential_version INTEGER NOT NULL, adapter TEXT NOT NULL,
+        policy_version INTEGER NOT NULL, scope TEXT NOT NULL, budget TEXT NOT NULL,
+        created REAL NOT NULL, revoked REAL, paused INTEGER NOT NULL DEFAULT 0)""",
+    """CREATE TABLE IF NOT EXISTS autonomy_enrollment(
+        account TEXT PRIMARY KEY REFERENCES nodes(account), session_id TEXT REFERENCES autonomy_sessions(id),
+        requested_mode TEXT NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS autonomy_trials(
+        id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES autonomy_sessions(id),
+        sequence INTEGER NOT NULL, challenge TEXT NOT NULL, details TEXT NOT NULL,
+        expected TEXT NOT NULL, state TEXT NOT NULL, claimed REAL, finished REAL,
+        result_digest TEXT, passed INTEGER, claim_count INTEGER NOT NULL DEFAULT 0,
+        finish_count INTEGER NOT NULL DEFAULT 0, UNIQUE(session_id,sequence))""",
+    """CREATE TABLE IF NOT EXISTS autonomy_evidence(
+        id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES autonomy_sessions(id),
+        gate TEXT NOT NULL, source TEXT NOT NULL, payload TEXT NOT NULL,
+        actor TEXT NOT NULL, created REAL NOT NULL)""",
+    """INSERT OR IGNORE INTO schema_migrations VALUES(3, datetime('now'))""",
 )
 
 

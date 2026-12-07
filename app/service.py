@@ -12,27 +12,9 @@ from typing import Callable, Iterator
 from app.presence import Presence, credential_key, execution_evidence
 
 
-class ApiError(Exception):
-    def __init__(self, status: int, code: str, message: str):
-        super().__init__(message)
-        self.status = status
-        self.code = code
-
-
-def text(data: dict, key: str, maximum: int, *, optional: bool = False) -> str:
-    value = data.get(key, "")
-    if not isinstance(value, str) or len(value) > maximum:
-        raise ApiError(400, "invalid_field", f"{key} 必须是长度不超过 {maximum} 的文本")
-    if not optional and not value.strip():
-        raise ApiError(400, "required_field", f"请填写 {key}")
-    return value.strip() if key != "result" else value
-
-
-def account_name(data: dict) -> str:
-    value = text(data, "account", 128)
-    if value.startswith("__") or any(ord(char) < 32 for char in value):
-        raise ApiError(400, "invalid_account", "账号名包含保留名称或控制字符")
-    return value
+from app.domain import ApiError, text, account_name
+from app.review import Review, contract, rule_instructions, encode
+from app.autonomy import Autonomy
 
 
 @dataclass(frozen=True)
@@ -54,6 +36,8 @@ class Service:
         self.poll_handle = poll_handle
         self.legacy_account = legacy_account
         self.presence = Presence(connection)
+        self.review = Review(self)
+        self.autonomy = Autonomy(self)
 
     @contextmanager
     def session(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
@@ -92,6 +76,7 @@ class Service:
 
     @staticmethod
     def available(connection, identity: Identity) -> None:
+        Autonomy.guard(connection, identity.account)
         node = connection.execute("SELECT accept_on FROM nodes WHERE account=?",
                                   (identity.account,)).fetchone()
         if node and not node["accept_on"]:
@@ -127,7 +112,7 @@ class Service:
         try:
             self.available(connection, identity)
         except ApiError as error:
-            if error.code in ("node_paused", "node_busy"):
+            if error.code in ("node_paused", "node_busy", "autonomy_unverified"):
                 return {"has_task": False, "poll_interval": 30}
             raise
         row = connection.execute(
@@ -140,9 +125,9 @@ class Service:
                 "title": row["title"], "details": row["details"]}
 
     def create_task(self, token: str, data: dict) -> dict:
-        self.require_admin(token)
+        policy, criteria = contract(data)
         title = text(data, "title", 160)
-        details = text(data, "details", 50000)
+        details = rule_instructions(criteria) if policy == "rules" else text(data, "details", 50000)
         if re.search(r"(?:https?://|www\.)", details, re.IGNORECASE):
             raise ApiError(400, "external_link", "S 级任务不允许外部链接")
         assignee = data.get("assignee") or None
@@ -150,10 +135,15 @@ class Service:
             raise ApiError(400, "invalid_assignee", "指定账号格式无效")
         task_id, dispatch_id, now = secrets.token_hex(8), secrets.token_hex(8), time.time()
         with self.session(write=True) as connection:
+            owner = self.review.owner(connection, token)
+            if policy == "assisted" and owner is None:
+                raise ApiError(400, "publisher_required", "AI 辅助验收需使用独立发布者身份发布，以绑定审核收件箱")
             connection.execute("INSERT INTO tasks VALUES(?,?,?,?,?,?,?,?,?)",
                                (task_id, title, details, assignee, "queued",
                                 dispatch_id, None, now, now))
-            self.event(connection, "task_created", "admin", task_id=task_id)
+            connection.execute("INSERT INTO task_contracts VALUES(?,?,?,?,1,1,?)",
+                               (task_id, owner, policy, encode(criteria), now))
+            self.event(connection, "task_created", owner or "admin", task_id=task_id)
         return {"id": task_id, "dispatch_id": dispatch_id, "status": "queued"}
 
     def claim(self, token: str, data: dict) -> dict:
@@ -225,12 +215,16 @@ class Service:
                 (now, digest, execution["attempt_id"]))
             self.event(connection, "task_submitted", identity.account,
                        task_id=execution["task_id"])
+            self.review.enqueue(connection, execution, digest)
             return {"ok": True}
 
     def accept(self, token: str, data: dict) -> dict:
-        self.require_admin(token)
         task_id = text(data, "id", 128)
         with self.session(write=True) as connection:
+            owner = self.review.can_read(connection, token, task_id)
+            execution = connection.execute("SELECT executor FROM executions WHERE task_id=? ORDER BY epoch DESC LIMIT 1", (task_id,)).fetchone()
+            if owner and execution and owner.casefold() == execution[0].casefold():
+                raise ApiError(403, "self_review", "执行者不能验收自己的结果")
             row = connection.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()
             if not row:
                 raise ApiError(404, "unknown_task", "未找到任务")
@@ -240,7 +234,15 @@ class Service:
                 raise ApiError(409, "state_conflict", "只有待验收任务可以验收")
             connection.execute("UPDATE tasks SET status='accepted',updated=? WHERE id=?",
                                (time.time(), task_id))
-            self.event(connection, "task_accepted", "admin", task_id=task_id)
+            self.event(connection, "task_accepted", owner or "admin", task_id=task_id)
+            job = connection.execute("SELECT * FROM review_jobs WHERE task_id=? ORDER BY created DESC LIMIT 1", (task_id,)).fetchone()
+            if job:
+                self.review.current(connection, job)
+                connection.execute("UPDATE review_jobs SET state='accepted',decision='manual',actor=?,updated=? WHERE id=?",
+                                   (owner or "admin", time.time(), job["id"]))
+                self.review.record_decision(connection, job["id"], "manual_accepted", owner or "admin")
+                spec = connection.execute("SELECT publisher FROM task_contracts WHERE task_id=?", (task_id,)).fetchone()
+                self.review.notify(connection, spec[0], job["id"], "review_accepted")
         return {"ok": True}
 
     @staticmethod
@@ -250,17 +252,24 @@ class Service:
             "account": row["account"], "poll_handle": handle, "exec_token": row["token"],
             "poll_url": f"/poll/{handle}", "credential_version": row["credential_version"],
             "step1": "先核对平台归属与授权边界，再使用当前平台的轮询地址进行一次手动验证。"
-                     "仅执行测试任务，不付款、不删除、不对外发送；不要在结果或日志中暴露凭据。",
+                     "仅执行授权范围内的纯文本任务，允许向本平台回传结果；不付款、不删除，不向其他目的地发送；不要暴露凭据。",
             "step2": "首次验证通过后配置提醒模式。发现任务只提醒负责人，确认后再使用执行凭据"
                      "领取与回传。运行时授权与安全存储方案通过实测后，才能切换为自主模式。",
         }
+        if row["mode"] == "autonomous":
+            result["step2"] = ("你正在申请限定范围自主执行，尚不代表 Muse 已授权。请先使用独立验证接口完成身份挑战、"
+                               "合成任务与三次自然后台触发；如出现批准卡或拒绝，记录原话与动作并交负责人核对，"
+                               "不得绕过授权。通过验证后仅在已核对范围内自主领取和回传。")
+        result["verification"] = {"poll_url": "/api/verification/poll", "challenge_url": "/api/verification/challenge/<trial_id>",
+                                  "claim_url": "/api/verification/claim", "finish_url": "/api/verification/finish",
+                                  "note": "使用当前账号执行凭据，非生产任务；hook 安装方式待 Muse 端实测"}
         result["install_instruction"] = result["step1"] + "\n\n" + result["step2"]
         return result
 
     @staticmethod
     def credential_row(connection, account: str):
         row = connection.execute(
-            """SELECT n.*,COALESCE(s.credential_version,1) AS credential_version
+            """SELECT n.*,COALESCE(s.mode,'unknown') AS mode,COALESCE(s.credential_version,1) AS credential_version
                FROM nodes n LEFT JOIN node_settings s ON s.account=n.account
                WHERE n.account=?""", (account,)).fetchone()
         if not row:
@@ -285,6 +294,7 @@ class Service:
             connection.execute("INSERT INTO nodes VALUES(?,?,?,?,?)",
                                (account, secrets.token_hex(24), secrets.token_hex(24), 1, time.time()))
             connection.execute("INSERT INTO node_settings VALUES(?,?,1)", (account, mode))
+            connection.execute("INSERT INTO autonomy_enrollment VALUES(?,NULL,?)", (account, mode))
             self.event(connection, "node_created", "admin", account=account)
             return self.credentials(self.credential_row(connection, account))
 
@@ -359,7 +369,8 @@ class Service:
         return result
 
     def status(self, token: str) -> dict:
-        self.require_admin(token)
+        if not self.is_admin(token):
+            return self.publisher_status(token)
         now = time.time()
         with self.session() as connection:
             tasks = [self.task_dict(row) for row in connection.execute(
@@ -386,6 +397,7 @@ class Service:
                 key = credential_key(node.pop("handle"))
                 node["contact"] = self.presence.snapshot(connection, "node", node["account"], key, now)
                 node["execution_evidence"] = execution_evidence(connection, node["account"])
+                node["autonomy"] = self.autonomy.summary(connection, node["account"])
             legacy = None
             if self.poll_handle:
                 account = self.legacy_account or "__legacy_global__"
@@ -406,13 +418,14 @@ class Service:
             events = [dict(row) for row in connection.execute(
                 """SELECT e.*,t.title FROM events e LEFT JOIN tasks t ON t.id=e.task_id
                    ORDER BY e.id DESC LIMIT 8""")]
-            return {"tasks": tasks, "nodes": nodes, "usage": usage, "summary": summary,
+            return {"role": "admin", "review_worker": self.review.health(connection),
+                    "publishers": [dict(p) for p in connection.execute("SELECT account,reviewer,version,enabled FROM publishers ORDER BY created")],
+                    "tasks": tasks, "nodes": nodes, "usage": usage, "summary": summary,
                     "focus": focus, "events": events, "updated_at": now,
                     "contact_tracking_since": float(tracking_since), "legacy_connection": legacy,
                     "legacy_mapped": bool(self.legacy_account)}
 
     def list_tasks(self, token: str, query: dict) -> dict:
-        self.require_admin(token)
         try:
             page, limit = int(query.get("page", "1")), int(query.get("limit", "20"))
         except ValueError as error:
@@ -430,6 +443,10 @@ class Service:
             arguments.append("%" + needle + "%")
         where = " WHERE " + " AND ".join(conditions) if conditions else ""
         with self.session() as connection:
+            owner = self.review.owner(connection, token)
+            if owner is not None:
+                where += (" AND " if where else " WHERE ") + "t.id IN (SELECT task_id FROM task_contracts WHERE publisher=?)"
+                arguments.append(owner)
             total = connection.execute("SELECT COUNT(*) FROM tasks t" + where, arguments).fetchone()[0]
             tasks = [self.task_dict(row) for row in connection.execute(
                 TASK_SELECT + where + " ORDER BY t.created DESC,t.id DESC LIMIT ? OFFSET ?",
@@ -437,8 +454,8 @@ class Service:
             return {"tasks": tasks, "total": total, "page": page, "limit": limit}
 
     def task_detail(self, token: str, task_id: str) -> dict:
-        self.require_admin(token)
         with self.session() as connection:
+            self.review.can_read(connection, token, task_id)
             row = connection.execute(TASK_SELECT + " WHERE t.id=?", (task_id,)).fetchone()
             if not row:
                 raise ApiError(404, "unknown_task", "未找到任务")
@@ -446,4 +463,21 @@ class Service:
                 "SELECT * FROM events WHERE task_id=? ORDER BY id", (task_id,))]
             executions = [dict(item) for item in connection.execute(
                 "SELECT * FROM executions WHERE task_id=? ORDER BY epoch", (task_id,))]
-            return {"task": self.task_dict(row), "events": events, "executions": executions}
+            return {"task": self.task_dict(row), "events": events, "executions": executions,
+                    "review": self.review.view(connection, task_id)}
+
+    def publisher_status(self, token):
+        with self.session() as c:
+            owner = self.review.owner(c, token)
+            tasks = [self.task_dict(row) for row in c.execute(TASK_SELECT +
+                " WHERE t.id IN (SELECT task_id FROM task_contracts WHERE publisher=?) ORDER BY t.created DESC LIMIT 50", (owner,))]
+            summary = {key: 0 for key in ("queued", "running", "pending_acceptance", "accepted")}
+            summary.update({r[0]: r[1] for r in c.execute("SELECT status,COUNT(*) FROM tasks WHERE id IN (SELECT task_id FROM task_contracts WHERE publisher=?) GROUP BY status", (owner,))})
+            summary["total"] = sum(summary.values())
+            summary["needs_review"] = 0
+            focus = {key: [self.task_dict(r) for r in c.execute(TASK_SELECT +
+                " WHERE t.status=? AND t.id IN (SELECT task_id FROM task_contracts WHERE publisher=?) ORDER BY t.created LIMIT 5", (key, owner))]
+                for key in ("queued", "running", "pending_acceptance")}
+            return {"role": "publisher", "account": owner, "tasks": tasks, "summary": summary,
+                    "nodes": [], "usage": [], "events": [], "focus": focus, "updated_at": time.time(),
+                    "review_worker": self.review.health(c, owner), "legacy_connection": None, "legacy_mapped": False}

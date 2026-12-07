@@ -46,6 +46,16 @@ test('仅复制当前节点字段，不包含会话令牌或其他节点', () =>
   assert.equal(result.exec_token, credentials.exec_token);
 });
 
+test('自主配置包含独立验证协议，明确资格尚未通过', () => {
+  const verification = { poll_url: '/api/verification/poll', note: '后台触发待验证' };
+  const result = JSON.parse(connectionConfig({ ...credentials, verification },
+    { ...node, mode: 'autonomous', autonomy: { state: 'unverified', requested_mode: 'autonomous' } },
+    'https://team.example.invalid'));
+  assert.equal(result.verification.qualification, 'unverified');
+  assert.equal(result.verification.poll_url, '/api/verification/poll');
+  assert.equal(result.verification.requested_mode, 'autonomous');
+});
+
 test('等待剪贴板确认后成功，拒绝或不支持时提供明确错误', async () => {
   let completed = false;
   let release;

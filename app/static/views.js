@@ -1,4 +1,5 @@
 import { h, icon, button, badge, heading, taskRows, empty, activity, field, accountLabel, dateText, modeNames, statusNames } from './ui.js';
+import { autonomyPanel, publisherPanel, reviewPanel, qualificationBadge, workerStatus } from './governance.js';
 import { contactBadge, contactTime, connectionEvidence, legacyEvidence } from './node-contact.js';
 
 function metric(label, value, iconName, suffix) {
@@ -44,7 +45,7 @@ export function overview(model, stale = false) {
       : empty('还没有执行账号', '在接入与设置中添加账号。', 'people')),
     h('p', { class: 'side-caption' }, '接单开启不代表 Muse 已连上。联系状态根据最近轮询判断。'),
     legacyEvidence(model, stale));
-  return h('div', {}, summary, attention,
+  return h('div', {}, summary, workerStatus(model.review_worker), attention,
     h('div', { class: 'overview-grid' },
       h('div', { class: 'overview-main' },
         section('等待你验收', 'pending_acceptance', '暂无待验收结果', '账号提交结果后，你可以在这里核对产物。'),
@@ -66,7 +67,7 @@ function taskTable(data, selectedId) {
       h('td', { class: 'optional-column' }, accountLabel(task.assignee)),
       h('td', { class: 'optional-column' }, dateText(task.updated, true)))))));
 }
-export function detail(data, busy) {
+export function detail(data, busy, state) {
   if (!data) return null;
   const task = data.task;
   const entries = [['指定账号', accountLabel(task.assignee)], ['实际执行', task.executor ? accountLabel(task.executor) : '尚无执行记录'],
@@ -80,6 +81,7 @@ export function detail(data, busy) {
       h('section', { class: 'detail-section' }, h('h3', {}, '任务要求'), h('div', { class: 'prose' }, task.details || '未填写任务要求')),
       h('section', { class: 'detail-section' }, h('h3', {}, '执行结果'),
         h('div', { class: 'prose' }, task.result || (task.status === 'queued' ? '等待账号领取并执行。' : '尚未回传结果。'))),
+      reviewPanel(data.review, task, state),
       h('section', { class: 'detail-section' }, h('h3', {}, '执行记录'),
         data.executions.map((execution) => h('p', { class: 'side-caption' }, `第 ${execution.epoch} 次执行 · ${accountLabel(execution.executor)} · ${dateText(execution.claimed, true)}`)),
         activity(data.events))),
@@ -113,7 +115,7 @@ export function tasks(state) {
       state.listLoading ? h('p', { class: 'side-caption' }, '正在更新任务列表…') : null,
       data ? taskTable(data, state.detail?.task.id) : h('div', { class: 'surface' }, empty('正在读取任务', '稍后将显示任务列表。')),
       pagination),
-    detail(state.detail, state.busy));
+    detail(state.detail, state.busy, state));
 }
 
 export function accounts(model, busy, stale = false) {
@@ -132,7 +134,7 @@ export function accounts(model, busy, stale = false) {
         const value = usage.get(node.account);
         const known = value && typeof value.pct === 'number' && value.pct >= 0 && value.pct <= 100;
         return h('tr', {},
-          h('td', {}, h('div', { class: 'account-name' }, node.account), h('div', { class: 'small' }, modeNames[node.mode] || '模式未确认')),
+          h('td', {}, h('div', { class: 'account-name' }, node.account), h('div', { class: 'small' }, modeNames[node.mode] || '模式未确认'), qualificationBadge(node.autonomy)),
           h('td', { 'data-label': 'Muse 联系' }, contactBadge(node.contact, stale),
             h('span', { class: 'usage-caption' }, `最近轮询：${contactTime(node.contact?.last_poll_at)}`),
             button('查看接入状态', 'connection', { class: 'text-button', 'data-account': node.account,
@@ -150,14 +152,15 @@ export function accounts(model, busy, stale = false) {
 }
 
 export function settings(state) {
+  if (state.model.role === 'publisher') return publisherPanel(state);
   const create = h('section', { class: 'surface panel-body' }, h('h2', {}, '接入一个执行账号'),
     h('p', { class: 'muted' }, '先验证授权与领取回传，再开启自主执行。'),
     h('form', { id: 'node-form' },
       field('账号名称', h('input', { id: 'node-account', name: 'account', maxlength: 128, required: true, value: state.nodeDraft.account, placeholder: '例如：team@example.com' })),
       field('执行模式', h('select', { id: 'node-mode', name: 'mode' },
         h('option', { value: 'reminder', selected: state.nodeDraft.mode === 'reminder' }, '提醒模式'),
-        h('option', { value: 'autonomous', selected: state.nodeDraft.mode === 'autonomous' }, '自主执行（已验证授权）')),
-      '此选项记录模式，不会自动安装 hook 或改变 Muse 的授权。'),
+        h('option', { value: 'autonomous', selected: state.nodeDraft.mode === 'autonomous' }, '申请自主执行（待验证）')),
+      '申请自主后需通过独立验证才能领取生产任务；不会安装 hook 或改变 Muse 授权。'),
       state.nodeError ? h('p', { class: 'field-error', role: 'alert' }, state.nodeError) : null,
       h('button', { type: 'submit', class: 'button button-primary', disabled: state.busy.has('node-create') },
         icon('plus'), state.busy.has('node-create') ? '正在接入…' : '创建接入配置')),
@@ -211,5 +214,9 @@ export function settings(state) {
     h('p', { class: 'connection-guide' }, '如何判断已连上：收到轮询 → 出现领取记录 → 回传结果并验收。',
       h('span', { class: 'usage-caption' }, '配置创建成功和接单开启都不代表已连接。确认自主运行还需在 Muse 侧核实授权及批准卡。'),
       h('span', { class: 'usage-caption' }, `轮询记录自 ${contactTime(state.model.contact_tracking_since)} 启用，不补造此前记录。`)),
-    h('div', { class: 'settings-grid' }, existing, create), legacyEvidence(state.model, state.refreshError));
+    h('div', { class: 'settings-grid' },
+      h('div', {}, existing, selectedNode ? h('div', { class: 'surface panel-body governance-container' }, autonomyPanel(selectedNode, state)) : null),
+      h('div', {}, create, publisherPanel(state))),
+    h('p', { class: 'side-caption' }, h('a', { href: '/static/integration.html', target: '_blank', rel: 'noopener' }, '查看验证与审核接入协议')),
+    legacyEvidence(state.model, state.refreshError));
 }

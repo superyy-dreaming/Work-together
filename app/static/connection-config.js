@@ -29,6 +29,11 @@ export function connectionConfig(credentials, node, origin) {
     step1: credentials.step1,
     step2: credentials.step2,
     install_instruction: credentials.install_instruction,
+    ...(credentials.verification ? { verification: {
+      ...credentials.verification,
+      qualification: node.autonomy?.state || 'unverified',
+      requested_mode: node.autonomy?.requested_mode || node.mode,
+    } } : {}),
   }, null, 2);
 }
 

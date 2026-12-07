@@ -122,3 +122,10 @@
 - <https://primer.style/product/ui-patterns/forms/>
 - <https://primer.style/product/ui-patterns/degraded-experiences/>
 - <https://primer.style/product/getting-started/foundations/responsive/>
+
+
+## 自主验证与审核界面增量
+
+沿用 OJO/Primer 操作型语言。设置页左列先显示联系与配置，再展示所选账号的独立验证；右列保留新账号表单并增加发布者与审核收件箱。手机顺序纵排，新增表单均有顶部标签、邻近错误和 44px 操作目标。证据表单与正在复制的凭据不被定时刷新清空。
+
+新账号模式写作“申请自主执行（待验证）”。资格状态与联系颜色分离；历史模式不冒充授权证据。发布策略用单选下拉，规则任务切换到专门输入并要求明确授权，避免自由文本要求被规则误放行。任务详情分别呈现预检、AI 建议、人工决定与保留的决定历史。无图片或新增视觉依赖。

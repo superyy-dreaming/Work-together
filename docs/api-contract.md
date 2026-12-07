@@ -1,6 +1,6 @@
 # 生产版本接口契约
 
-本文件对应 2026-12-07 发布的 `6f3d268` 实现。[原版契约](source/api-contract-baseline.md)仅保留作历史对照。实际节点验证范围见[生产发布记录](release-2026-12-07.md)。时间戳均为 Unix 秒；浏览器按用户系统时区展示。
+本文件保留既有节点兼容契约；自主验证与审核增量详见 [专项接口说明](acceptance-and-verification.md)。[原版契约](source/api-contract-baseline.md)仅保留作历史对照。实际节点验证范围见[生产发布记录](release-2026-12-07.md)。时间戳均为 Unix 秒；浏览器按用户系统时区展示。
 
 ## 身份与兼容边界
 
@@ -20,13 +20,13 @@ POST 要求 JSON 对象，正文最多 512 KiB；非 JSON 415，格式/字段无
 | `GET /`、`/static/*` | 公开 | HTML/静态资源；只读类型白名单与目录边界，不暴露数据库和配置 |
 | `GET /api/task-definition` | 公开 | 原 `task_types,fields,constraints`；文本边界说明 |
 | `GET /poll/<handle>` | 句柄 | 原 `has_task,poll_interval`；有任务时 `dispatch_id,title,details`；暂停或占用返回 false，不修改任务；interval 仍 30 |
-| `GET /api/status` | 管理员 | 保留 `tasks` 最近 50、`nodes`、`usage`；新增全量 `summary`、按状态各 5 条 `focus`、最近 8 条 `events`、`updated_at,legacy_mapped` |
-| `GET /api/tasks` | 管理员；`q,status,assignee,page,limit` | `tasks,total,page,limit`；标题字面搜索，page 1–100000，limit 1–100；按创建时间/ID 倒序 |
-| `GET /api/tasks/<id>` | 管理员 | `task,executions,events`，不存在 404 |
-| `POST /api/tasks` | 管理员；`title,details,assignee?` | 原 `id,dispatch_id,status:queued`；标题 1–160、正文 1–50000 字符，拒绝正文中的 HTTP(S)/www 链接；不执行任何任务正文 |
+| `GET /api/status` | 管理员或发布者（仅所属任务） | 保留 `tasks` 最近 50、`nodes`、`usage`；新增全量 `summary`、按状态各 5 条 `focus`、最近 8 条 `events`、`updated_at,legacy_mapped` |
+| `GET /api/tasks` | 管理员或发布者（仅所属任务）；`q,status,assignee,page,limit` | `tasks,total,page,limit`；标题字面搜索，page 1–100000，limit 1–100；按创建时间/ID 倒序 |
+| `GET /api/tasks/<id>` | 管理员或发布者（仅所属任务） | `task,executions,events`，不存在 404 |
+| `POST /api/tasks` | 管理员或发布者；`title,details,assignee?` | 原 `id,dispatch_id,status:queued`；标题 1–160、正文 1–50000 字符，拒绝正文中的 HTTP(S)/www 链接；不执行任何任务正文 |
 | `POST /api/tasks/claim` | 节点/旧全局；`dispatch_id` | 原 `already_claimed,id,title,details`，新增 `attempt_id,epoch,executor`；同身份重复返回原记录和当前 `status` |
 | `POST /api/tasks/finish` | 领取者；`dispatch_id,result,status?,attempt_id?,epoch?` | `{"ok":true}`；只允许 pending_acceptance，结果最多 200000 字符；可选代次字段若提供必须吻合 |
-| `POST /api/tasks/accept` | 管理员；`id` | 仅待验收→已验收；重复已验收幂等成功；其他状态 409 |
+| `POST /api/tasks/accept` | 管理员或所属发布者（禁止自审）；`id` | 仅待验收→已验收；重复已验收幂等成功；其他状态 409 |
 | `GET /api/nodes/<编码账号>` | 管理员 | 原 `account,poll_handle,exec_token`；新增/统一 `poll_url,credential_version,install_instruction,step1,step2`，不修改凭据 |
 | `POST /api/nodes` | 管理员；`account,mode?` | 相同配置字段；只创建，已有账号 409；mode 默认 reminder，可选 autonomous/unknown |
 | `POST /api/nodes/rotate` | 管理员；`account,credential_version,confirm:true` | 返回新配置、版本加一；缺确认 400、版本变化或执行中 409；旧 token/句柄立即失效 |
@@ -77,3 +77,6 @@ finish 在同一事务内核对执行者、可选代次、任务 running，再�
 观测写入在独立短事务中执行，禁止等待业务写锁（该连接 `busy_timeout=0`）。数据库锁竞争或存储异常时放弃该次记录、输出不含凭据的 `poll_observation_unavailable` 日志，并在本进程将该凭据标记为 `unavailable`，业务轮询仍正常返回。下一次成功记录清除错误；重启后依持久化证据重新判断。计数仅为成功保存次数，不能用于精确用量。此策略不修改业务连接的锁等待或重试参数。
 
 每个凭据指纹独立保存，防止轮换期间旧请求覆盖新凭据证据；历史执行证据按账号展示，不声称属于当前凭据代次。新增表与迁移版本 2 对上一个版本兼容，代码回退无需覆盖数据库。
+
+
+版本 3 增量迁移仅加表和索引。旧任务不猜测发布者，不补造规则策略或审核作业。新任务均冻结 `task_contracts`，`finish` 同事务写 `review_jobs` 和 `review_inbox`；审核版本绑定与独立身份见专项说明。旧节点领取、回传及用量字段保持兼容，新申请自主的节点额外返回 `autonomy_unverified` 门槛；既有节点只有主动建立验证会话才进入该门槛。

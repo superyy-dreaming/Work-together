@@ -164,3 +164,38 @@ current 链接可保留用于调查；原 unit 继续运行原 `/opt/mvp/server.
 只有负责人明确批准恢复时点和可接受数据损失后，才能处理 DB 恢复。先保留当前快照、停派停写、确认无旧进程连接，隔离验证目标快照，比较并制定新任务回补方案。事故操作单明确文件路径、owner/mode、WAL/SHM/journal 保留与切换步骤。没有这些信息不提供一键覆盖生产 DB。
 
 依据：Python `sqlite3.Connection.backup` 与 SQLite Online Backup API。源码和普通配置可以复制；活跃数据库使用一致性快照。
+
+## 8. 自主验证／审核版本的额外发布步骤
+
+此版本同时有 Web 与规则审核进程，必须以同一完整应用版本运行。发布前执行新 review、autonomy 测试组；验包器会实际创建审核作业并在独立 Python 进程验收，不能只检查语法。
+
+首次安装 `ops/mvp-review.service` 前确认服务器该路径不存在；若存在先核对指纹，不覆盖未知配置。服务以 yara 运行，只能写 `/opt/mvp` 下运行数据，不读取 `.env`，所有执行令牌显式为空，禁用网络地址族。安装配置与程序切换是同一发布操作。
+
+```sh
+# 在服务器安装经过核对的 unit，首次安装前检查不存在。
+test ! -e /etc/systemd/system/mvp-review.service
+install -o root -g root -m 0644 /已核对路径/mvp-review.service /etc/systemd/system/mvp-review.service
+systemctl daemon-reload
+systemctl enable --now mvp-review
+systemctl is-active mvp-platform mvp-review
+```
+
+切换前同时停止 Web 和已有 worker，确认无 queued/running 执行，再做 Backup API 快照和恢复校验。以 yara 执行新版 `storage.initialize`，比较所有旧业务表的行数与内容哈希；迁移只允许新增表和 schema_migrations 记录。然后原子切换 current，先启动 Web，再启动 worker。工作台 `review_worker.state` 应为 ready，服务返回的静态文件须与 manifest 一致。
+
+线上只用明确命名的合成自检任务验证新规则自动闭环，真实 Muse 资格不得由自检设为通过。结束后将自检账号暂停，不删除原始证据，不触碰既有账号的模式、密钥、任务或验收结论。旧节点自然轮询只证明协议与联系，不冒充完成了新验证关卡。
+
+后续发布前，漂移检查额外核对 `mvp-review`、其进程入口和 unit SHA-256。每次发布记录当前及上一个完整版本、备份位置、unit 指纹、应用包指纹与双服务状态。
+
+**回滚时先停止审核进程**，再恢复 previous 代码链接，数据库不回滚：
+
+```sh
+systemctl stop mvp-review
+ln -s /已记录的上一个完整版本 /opt/mvp/current.rollback
+mv -T /opt/mvp/current.rollback /opt/mvp/current
+systemctl restart mvp-platform
+systemctl is-active mvp-platform
+```
+
+若回到没有 worker 的版本，执行 `systemctl disable mvp-review`；保留 unit 和审核记录供调查，不启动指向不存在脚本的服务。若回到支持审核的版本，核对 schema 兼容后才恢复 worker。旧代码不了解资格门槛、任务所有权及审核队列，回退后只能停派和核对，不能开放新自主派发或新发布者调用。故障恢复记录新旧代码期间的业务变更，修复后重启新 worker 可继续处理已持久化审核作业；不删除队列或覆盖数据库。
+
+数据库恢复仍须独立授权。暂停 worker 不等于取消任务，未知心跳不能直接改成任务失败。

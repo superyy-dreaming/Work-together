@@ -15,7 +15,7 @@ import hashlib,json,subprocess,sys
 from pathlib import Path,PurePosixPath
 expected=json.loads(sys.stdin.read())
 services={name:subprocess.run(["systemctl","is-active",name],capture_output=True,text=True).stdout.strip()
-          for name in ("mvp-platform","nginx")}
+          for name in (("mvp-platform","nginx","mvp-review") if expected.get("worker") else ("mvp-platform","nginx"))}
 report={"services":services,"remote_python":sys.version.split()[0],"files":{}}
 if expected["mode"]=="package":
     current=Path("/opt/mvp/current").resolve(strict=True)
@@ -37,13 +37,22 @@ report["entry"]=None
 if pid!="0":
     args=Path("/proc/"+pid+"/cmdline").read_bytes().split(b"\0")
     report["entry"]=next((x.decode() for x in args if x.endswith(b"/server.py")),None)
+if expected.get("worker"):
+    unit=Path("/etc/systemd/system/mvp-review.service")
+    worker_pid=subprocess.check_output(["systemctl","show","mvp-review","-p","MainPID","--value"],text=True).strip()
+    report["worker"]={"unit_sha256":hashlib.sha256(unit.read_bytes()).hexdigest(),"entry":None}
+    if worker_pid!="0":
+        args=Path("/proc/"+worker_pid+"/cmdline").read_bytes().split(b"\0")
+        report["worker"]["entry"]=next((x.decode() for x in args if x.endswith(b"/worker.py")),None)
 print(json.dumps(report))
 '''
 
 
 def matches(expected: dict, actual: dict) -> bool:
     if (actual.get("files") != expected["files"]
-            or actual.get("services") != {"mvp-platform": "active", "nginx": "active"}
+            or actual.get("services") != ({"mvp-platform": "active", "nginx": "active", "mvp-review": "active"}
+                                          if expected.get("worker") else {"mvp-platform": "active", "nginx": "active"})
+            or actual.get("worker") != expected.get("worker")
             or actual.get("entry") != expected["entry"]):
         return False
     return expected["mode"] != "package" or (
