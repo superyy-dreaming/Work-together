@@ -36,3 +36,5 @@
 - [账号统一与用量采集](account-unification.md)：规范身份、历史关联、执行占用和结构化采集协议。
 - [账号统一交付](delivery-account-unification.md)：实现、验证与外部接入门槛。
 - [账号统一发布](release-unification-2026-12-07.md)与[Yara剩余核对](yara-unification-handoff.md)。
+
+- [2026-12-07云端同步](cloud-sync-2026-12-07.md)：云端就地改动、源码指纹与已知问题，区别于新版本发布。

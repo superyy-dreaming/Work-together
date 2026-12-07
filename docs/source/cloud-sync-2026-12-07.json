@@ -1,0 +1,89 @@
+{
+  "kind": "observed_cloud_sync",
+  "captured_at": 1796628793.0902228,
+  "release_path": "/opt/mvp/releases/20261207T042658Z-a4e6c40",
+  "declared_commit": "a4e6c40deeddf84240a64d7fdf15fff9847ced0f",
+  "declared_manifest_sha256": "82196187b4ba7d8a40d627d17ce84d7a635f76b51a08f434d5c694c1329e477d",
+  "original_manifest_updated": false,
+  "production_redeployed": false,
+  "changed_files": {
+    "app/autonomy.py": {
+      "cloud_sha256": "2e02a4443ea1c0a888d81aec8a80d49df14aaa23e37d08dd7e9f717ae6153c39",
+      "local_sha256": "2e02a4443ea1c0a888d81aec8a80d49df14aaa23e37d08dd7e9f717ae6153c39"
+    },
+    "app/server.py": {
+      "cloud_sha256": "89bf8b5191792baed874694bb3d0c02e327b51cb26d97f38e4b3534fd1be7dae",
+      "local_sha256": "89bf8b5191792baed874694bb3d0c02e327b51cb26d97f38e4b3534fd1be7dae"
+    },
+    "app/service.py": {
+      "cloud_sha256": "9ac64a3cd453136128b0b283e61ec8e4352cf4f9984ccdd87d459c5a9b5ff038",
+      "local_sha256": "9ac64a3cd453136128b0b283e61ec8e4352cf4f9984ccdd87d459c5a9b5ff038"
+    },
+    "app/static/app.js": {
+      "cloud_sha256": "6ebec717eae66b9086b1143eba8b34286bd6f92050befe782529a3128595752b",
+      "local_sha256": "6ebec717eae66b9086b1143eba8b34286bd6f92050befe782529a3128595752b"
+    },
+    "app/static/governance.js": {
+      "cloud_sha256": "53116bead407dec189c14850261151c28a63f3458fc5c72648c2f3da1201449b",
+      "local_sha256": "53116bead407dec189c14850261151c28a63f3458fc5c72648c2f3da1201449b"
+    },
+    "app/static/index.html": {
+      "cloud_sha256": "b3fb530827a3088aa03a69b9ac8a4b4dbf8f8b6840fa4e903e36b34661d8912c",
+      "local_sha256": "b3fb530827a3088aa03a69b9ac8a4b4dbf8f8b6840fa4e903e36b34661d8912c"
+    },
+    "app/static/integration.html": {
+      "cloud_sha256": "3977d8cf90cb24611d7d94b02c898810b9e37accea55e394c8ac4b0bc80007b5",
+      "local_sha256": "3977d8cf90cb24611d7d94b02c898810b9e37accea55e394c8ac4b0bc80007b5"
+    },
+    "app/static/muse-onboarding.html": {
+      "cloud_sha256": "51203733b3081680f32351a2c6fdf1f1c3ef144654ac9c3f233d9d5f6e547e12",
+      "local_sha256": "931e16c14aa45e7e93f7bee3c69422c2db846fd77e6be9b8f11ba7379c594be4"
+    },
+    "app/static/muse-onboarding.md": {
+      "cloud_sha256": "0b6900a9b8aaa153e7a87e616a1ea3682c3fcd78f3808abe5bc803691a9b202b",
+      "local_sha256": "0b6900a9b8aaa153e7a87e616a1ea3682c3fcd78f3808abe5bc803691a9b202b"
+    },
+    "app/static/styles.css": {
+      "cloud_sha256": "2d9cb041c6e971c8e0b8ce0541121e9a05a016ddeec8ca251d93238c16386507",
+      "local_sha256": "2d9cb041c6e971c8e0b8ce0541121e9a05a016ddeec8ca251d93238c16386507"
+    },
+    "app/static/ui.js": {
+      "cloud_sha256": "982ae4573ac6dcf0a927ab3dad4e1e4dab608f6f0aefb1e312ad1f5cb4178f88",
+      "local_sha256": "982ae4573ac6dcf0a927ab3dad4e1e4dab608f6f0aefb1e312ad1f5cb4178f88"
+    },
+    "app/static/views.js": {
+      "cloud_sha256": "34b10fa5465092fb791e667e90ae0fa8326abb8933ee6ef7f8d9bfd8b51387e1",
+      "local_sha256": "34b10fa5465092fb791e667e90ae0fa8326abb8933ee6ef7f8d9bfd8b51387e1"
+    }
+  },
+  "excluded": [
+    "app/__pycache__/autonomy.cpython-310.pyc",
+    "app/__pycache__/server.cpython-310.pyc",
+    "app/__pycache__/service.cpython-310.pyc",
+    "app/autonomy.py.bak-obs10",
+    "app/autonomy.py.bak-oneclick",
+    "app/server.py.bak-delete",
+    "app/server.py.bak-oneclick",
+    "app/server.py.bak-terminate",
+    "app/service.py.bak-delete",
+    "app/service.py.bak-deletefix",
+    "app/service.py.bak-terminate",
+    "app/static/app.js.bak-delete",
+    "app/static/app.js.bak-oneclick",
+    "app/static/app.js.bak-terminate",
+    "app/static/app.js.bak-verifydetail",
+    "app/static/governance.js.bak-obs10",
+    "app/static/index.html.bak-delete",
+    "app/static/index.html.bak-terminate",
+    "app/static/index.html.bak-verifydetail",
+    "app/static/integration.html.bak-obs10",
+    "app/static/muse-onboarding.html.bak-obs10",
+    "app/static/muse-onboarding.md.bak-obs10",
+    "app/static/styles.css.bak-terminate",
+    "app/static/ui.js.bak-terminate",
+    "app/static/views.js.bak-delete",
+    "app/static/views.js.bak-oneclick",
+    "app/static/views.js.bak-terminate",
+    "app/static/views.js.bak-verifydetail"
+  ]
+}

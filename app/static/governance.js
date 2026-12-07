@@ -50,7 +50,7 @@ export function autonomyPanel(node, state) {
   const evidenceForm = 'verification-evidence';
   const gate = drafts[evidenceForm]?.gate || 'diagnosis';
   const gates = { diagnosis: '拒绝与限制诊断', permissions: '工具与后台授权', background: '自然后台触发',
-    boundaries: '异常与边界演练', observation: '24 小时观察' };
+    boundaries: '异常与边界演练', observation: '10 分钟观察' };
   const actions = active ? h('div', { class: 'governance-actions' },
     button(value.paused ? '恢复测试' : '暂停新测试', 'verification-control',
       { 'data-control': value.paused ? 'resume' : 'pause', disabled: state.busy.has('governance') }),
@@ -74,7 +74,7 @@ export function autonomyPanel(node, state) {
       ['outage', '端点不可达时保留任务并提示待核对'], ['revocation', '撤权后拒绝新请求，既有执行单独核对']]
       .map(([key, label]) => check(evidenceForm, key, label)),
   ] : gate === 'observation' ? [
-    h('p', { class: 'muted' }, `最早登记时间：${dateText(value.created + 86400)}。时间经过本身不构成通过。`),
+    h('p', { class: 'muted' }, `最早登记时间：${dateText(value.created + 600)}。时间经过本身不构成通过。`),
     check(evidenceForm, 'budget_checked', '已核对观察期用量与约定预算'),
     input(evidenceForm, 'runtime_approvals', '观察期批准卡次数', { type: 'number', min: 0, max: 10000 }),
     input(evidenceForm, 'owner_interventions', '观察期主人介入次数', { type: 'number', min: 0, max: 10000 }),

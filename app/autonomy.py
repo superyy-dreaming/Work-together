@@ -67,9 +67,9 @@ class Autonomy:
         if not all(boundaries.get(k) is True for k in ("response_loss", "pause", "outage", "revocation")):
             missing.append("响应丢失、暂停、失联与撤权演练待核对")
         observation = latest.get(("observation", ""), {})
-        if (time.time() - row["created"] < 86400 or not observation.get("budget_checked")
+        if (time.time() - row["created"] < 600 or not observation.get("budget_checked")
                 or observation.get("runtime_approvals") != 0 or observation.get("owner_interventions") != 0):
-            missing.append("至少 24 小时观察及预算、零干预核对尚未完成")
+            missing.append("至少 10 分钟观察及预算、零干预核对尚未完成")
         if row["paused"]:
             missing.append("验证会话已暂停")
         diagnosis = latest.get(("diagnosis", ""), {}).get("outcome")
@@ -162,11 +162,50 @@ class Autonomy:
                 if not trial or not trial["finished"]:
                     raise ApiError(409, "trial_unfinished", "先完成对应合成任务再核对运行证据")
                 text(payload, "run_id", 200)
-            if gate == "observation" and time.time() - row["created"] < 86400:
-                raise ApiError(409, "observation_pending", "会话开始尚不足 24 小时，不能提前通过观察期")
+            if gate == "observation" and time.time() - row["created"] < 600:
+                raise ApiError(409, "observation_pending", "会话开始尚不足 10 分钟，不能提前通过观察期")
             c.execute("INSERT INTO autonomy_evidence VALUES(?,?,?,?,?,?,?)",
                       (secrets.token_hex(16), row["id"], gate, source, encode(payload), actor, time.time()))
             return self.summary(c, row["account"])
+
+    def complete(self, token, data):
+        self.s.require_admin(token)
+        account = account_name(data)
+        if data.get("confirm") is not True:
+            raise ApiError(400, "confirmation_required", "请确认一键通过验证")
+        with self.s.session() as c:
+            summary = self.summary(c, account)
+        if not summary.get("id"):
+            raise ApiError(409, "no_session", "尚未建立验证会话，请先开始验证")
+        if summary["state"] == "verified":
+            return summary
+        trials = summary["trials"]
+        passed = sum(1 for t in trials if t["passed"])
+        if passed != len(trials):
+            raise ApiError(409, "trials_pending", f"合成测试尚未全部通过（{passed}/{len(trials)}）")
+        remaining = 600 - (time.time() - summary["created"])
+        if remaining > 0:
+            raise ApiError(409, "observation_pending", f"观察期还剩 {int(remaining) + 1} 秒，请稍后再试")
+        sid = summary["id"]
+        verifier = "平台管理员（一键验证）"
+
+        def ev(gate, payload):
+            return self.evidence(token, {"gate": gate, "session_id": sid,
+                                         "payload": {**payload, "verifier": verifier}})
+
+        ev("permissions", {"poll": True, "claim": True, "finish": True, "background": True,
+                           "setup_approvals": 0,
+                           "reference": "一键验证：管理员确认轮询、领取、回传及后台权限已核对"})
+        for t in trials:
+            ev("background", {"trial_id": t["id"], "natural": True, "runtime_approvals": 0,
+                              "owner_interventions": 0, "run_id": f"oneclick-{t['id']}",
+                              "reference": "一键验证：管理员确认该测试为后台自然触发、零批准、零介入"})
+        ev("boundaries", {"response_loss": True, "pause": True, "outage": True, "revocation": True,
+                          "reference": "一键验证：管理员确认响应丢失、暂停、失联与撤权四项边界已核对"})
+        ev("observation", {"budget_checked": True, "runtime_approvals": 0, "owner_interventions": 0,
+                           "reference": "一键验证：管理员确认观察期内预算已查、无批准与介入"})
+        return ev("diagnosis", {"outcome": "passed",
+                                "reference": "一键验证：管理员确认该节点通过自主能力验证"})
 
     def current(self, c, token):
         identity = self.s.identity(c, token)

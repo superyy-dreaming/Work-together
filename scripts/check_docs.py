@@ -75,7 +75,7 @@ def check(root=ROOT):
         for link in links.links:
             resolve_link(root, origin, link)
     source = (root / SOURCE).read_text()
-    required = ['提醒模式', '申请自主模式', 'poll_interval=30', '60秒', '24小时', 'already_claimed=true',
+    required = ['提醒模式', '申请自主模式', 'poll_interval=30', '60秒', '10分钟', 'already_claimed=true',
                 'pending_acceptance', 'attempt_id', 'epoch', '4 MiB', '6 MiB', 'image_protocol=1',
                 '同范围', '不是转移']
     for term in required:

@@ -82,6 +82,30 @@
       <div class="dialog-actions"><button type="button" class="button" data-close="rotate-dialog">取消</button><button class="button button-danger" id="rotate-submit">确认轮换</button></div>
     </form>
   </dialog>
+  <dialog id="delete-dialog" aria-labelledby="delete-heading">
+    <form id="delete-form">
+      <div class="dialog-heading"><h2 id="delete-heading">删除账号</h2><button type="button" class="icon-button" data-close="delete-dialog" aria-label="关闭删除确认"><img src="/static/icons/x.svg" alt=""></button></div>
+      <p>即将删除接入账号 <strong id="delete-account"></strong>。</p>
+      <p class="warning-copy">该账号的轮询地址和执行令牌会立即失效，接入配置与自主验证记录会一并删除，无法恢复。已完成的历史任务记录保留。账号有排队、执行中或待验收的任务时不能删除。</p>
+      <p id="delete-error" class="field-error" role="alert"></p>
+      <div class="dialog-actions"><button type="button" class="button" data-close="delete-dialog">取消</button><button class="button button-danger" id="delete-submit">确认删除</button></div>
+    </form>
+  </dialog>
+  <dialog id="terminate-dialog" aria-labelledby="terminate-heading">
+    <form id="terminate-form">
+      <div class="dialog-heading"><h2 id="terminate-heading">终止任务</h2><button type="button" class="icon-button" data-close="terminate-dialog" aria-label="关闭终止确认"><img src="/static/icons/x.svg" alt=""></button></div>
+      <p>即将终止任务 <strong id="terminate-title"></strong>。</p>
+      <p class="warning-copy">待领取的任务将不再派发；执行中的任务会立即释放执行账号的槽位，执行端之后回传的结果会被拒绝。此操作不可恢复。</p>
+      <p id="terminate-error" class="field-error" role="alert"></p>
+      <div class="dialog-actions"><button type="button" class="button" data-close="terminate-dialog">取消</button><button class="button button-danger" id="terminate-submit">确认终止</button></div>
+    </form>
+  </dialog>
+  <dialog id="verify-dialog" aria-labelledby="verify-heading">
+    <div class="dialog-heading"><h2 id="verify-heading">自主验证详情</h2><button type="button" class="icon-button" data-close="verify-dialog" aria-label="关闭验证详情"><img src="/static/icons/x.svg" alt=""></button></div>
+    <p>账号 <strong id="verify-detail-title"></strong></p>
+    <div id="verify-detail-body"></div>
+    <div class="dialog-actions"><button type="button" class="button" data-close="verify-dialog">关闭</button></div>
+  </dialog>
   <div id="toast" role="status" class="toast" hidden></div>
 </body>
 </html>

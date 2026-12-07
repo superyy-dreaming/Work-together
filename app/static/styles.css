@@ -136,6 +136,9 @@
   .button-small { font-size:12px; padding:8px 12px; }
   .button-danger { background:var(--red); border-color:var(--red); color:white; }
   .button-danger:hover { background:#861c14; }
+  .button-danger-outline { background:transparent; border-color:var(--red); color:var(--red); }
+  .button-danger-outline:hover { background:var(--red-bg); }
+  .account-actions { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
   .icon-button { padding:11px; width:44px; height:44px; min-width:44px; border-color:transparent; background:transparent; }
   .icon-button:hover { background:var(--neutral); }
   .text-button { border:0; padding:8px 0; color:var(--accent); background:transparent; font-size:12px; font-weight:500; }
@@ -165,6 +168,7 @@
   .badge-running { background:#ddf4ff; color:#0550ae; }
   .badge-pending_acceptance { background:#fff3d8; color:var(--amber); }
   .badge-accepted { background:var(--green-bg); color:var(--green); }
+  .badge-terminated { background:var(--neutral); color:var(--muted); }
   .account-compact { display:flex; align-items:center; gap:11px; padding:16px; border-bottom:1px solid #e7ecf0; }
   .account-compact:last-child { border-bottom:0; }
   .avatar { width:34px; height:34px; display:grid; place-items:center; border:1px solid var(--line); background:var(--canvas); border-radius:8px; color:var(--muted); font-size:13px; font-weight:650; flex-shrink:0; text-transform:uppercase; }
@@ -350,6 +354,8 @@
     .account-table .optional-column { display:block !important; }
     .account-table td[data-label]::before { content:attr(data-label); color:var(--muted); margin-right:10px; font-size:12px; }
     .account-table .button { margin-top:8px; width:100%; }
+    .account-table .account-actions { flex-direction:column; align-items:stretch; }
+    .account-table .account-actions .button { margin-top:0; }
     .pagination { align-items:flex-start; flex-direction:column; }
     .pagination-controls { align-self:flex-end; }
     .panel-body { padding:20px; }

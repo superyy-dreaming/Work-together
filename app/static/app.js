@@ -310,6 +310,46 @@ $('rotate-form').addEventListener('submit', async (event) => {
     $('rotate-submit').disabled = false;
   }
 });
+let deleteTarget = null;
+$('delete-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (!deleteTarget || $('delete-submit').disabled) return;
+  $('delete-submit').disabled = true;
+  $('delete-error').textContent = '';
+  try {
+    await mutate(`delete:${deleteTarget}`, '/api/nodes/delete', {
+      account: deleteTarget, confirm: true,
+    }, () => {
+      $('delete-dialog').close();
+      toast('账号已删除');
+    });
+  } catch (error) {
+    if (error.status === 401) report(error);
+    else $('delete-error').textContent = error.message;
+  } finally {
+    $('delete-submit').disabled = false;
+  }
+});
+let terminateTarget = null;
+$('terminate-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (!terminateTarget || $('terminate-submit').disabled) return;
+  $('terminate-submit').disabled = true;
+  $('terminate-error').textContent = '';
+  try {
+    await mutate(`terminate:${terminateTarget.id}`, '/api/tasks/terminate', {
+      id: terminateTarget.id, confirm: true,
+    }, () => {
+      $('terminate-dialog').close();
+      toast('任务已终止');
+    });
+  } catch (error) {
+    if (error.status === 401) report(error);
+    else $('terminate-error').textContent = error.message;
+  } finally {
+    $('terminate-submit').disabled = false;
+  }
+});
 $('content').addEventListener('submit', async (event) => {
   event.preventDefault();
   if (await governanceSubmit(event, state, mutate, render, toast)) return;
@@ -406,6 +446,12 @@ document.addEventListener('click', async (event) => {
         await mutate(`accept:${target.dataset.id}`, '/api/tasks/accept', { id: target.dataset.id,
           ...(state.detail?.image ? { reviewed_images: [...state.reviewedImages] } : {}) }, () => toast('验收通过，任务已完成'));
         break;
+      case 'terminate':
+        terminateTarget = { id: target.dataset.id, title: target.dataset.title || '' };
+        $('terminate-title').textContent = terminateTarget.title;
+        $('terminate-error').textContent = '';
+        $('terminate-dialog').showModal();
+        break;
       case 'toggle':
         await mutate(`toggle:${target.dataset.account}`, '/api/nodes/toggle',
           { account: target.dataset.account, accept_on: Number(target.dataset.enabled) },
@@ -475,6 +521,50 @@ document.addEventListener('click', async (event) => {
         $('rotate-error').textContent = '';
         $('rotate-dialog').showModal();
         break;
+      case 'delete-node':
+        deleteTarget = target.dataset.account;
+        $('delete-account').textContent = deleteTarget;
+        $('delete-error').textContent = '';
+        $('delete-dialog').showModal();
+        break;
+      case 'verify-start':
+        await mutate(`verify-start:${target.dataset.account}`, '/api/verification/start',
+          { account: target.dataset.account, adapter: '个人 Muse 执行节点', budget: '平台不强制计量预算；仅执行自包含文本任务，生图另行授权', scope_confirmed: true },
+          () => toast('验证会话已建立，等待该节点完成 3 个合成测试'));
+        break;
+      case 'verify-complete':
+        await mutate(`verify-complete:${target.dataset.account}`, '/api/verification/complete',
+          { account: target.dataset.account, confirm: true },
+          () => toast('自主验证已通过'));
+        break;
+      case 'verify-detail': {
+        const node = state.model.nodes.find((n) => n.account === target.dataset.account);
+        const a = node?.autonomy;
+        if (!a) break;
+        $('verify-detail-title').textContent = target.dataset.account;
+        const body = $('verify-detail-body');
+        body.replaceChildren();
+        const line = (label, value) => {
+          const p = document.createElement('p');
+          const b = document.createElement('strong');
+          b.textContent = `${label}：`;
+          p.append(b, document.createTextNode(String(value)));
+          body.append(p);
+        };
+        const stateNames = { unverified: '未验证', verifying: '验证中', evidence_pending: '证据待齐', verified: '已通过', needs_authorization: '需重新授权' };
+        line('状态', stateNames[a.state] || a.state);
+        if (a.id) {
+          const remain = Math.max(0, Math.round(a.created + 600 - Date.now() / 1000));
+          line('观察期', remain > 0 ? `还剩 ${remain} 秒` : '已满');
+          (a.trials || []).forEach((t) => {
+            const st = t.state === 'completed' ? (t.passed ? '已通过' : '未通过') : t.state === 'running' ? '进行中' : '排队中';
+            line(`合成测试 ${t.sequence}`, `${st}（领取 ${t.claim_count} 次 / 提交 ${t.finish_count} 次）`);
+          });
+        }
+        if (a.missing?.length) line('还缺', a.missing.join('；'));
+        $('verify-dialog').showModal();
+        break;
+      }
     }
   } catch (error) {
     report(error);

@@ -382,6 +382,55 @@ class Service:
             self.event(connection, "credentials_rotated", "admin", account=account)
             return self.credentials(self.credential_row(connection, account))
 
+    def delete_node(self, token: str, data: dict) -> dict:
+        self.require_admin(token)
+        account = account_name(data)
+        if data.get("confirm") is not True:
+            raise ApiError(400, "confirmation_required", "请确认删除该账号")
+        with self.session(write=True) as connection:
+            self.credential_row(connection, account)
+            slot = occupancy(connection, account)
+            if slot["running"] or slot["untracked"]:
+                raise ApiError(409, "node_busy", "账号有正在执行的任务，不能删除")
+            active = connection.execute(
+                "SELECT COUNT(*) FROM tasks WHERE assignee=? AND status IN ('queued','running','pending_acceptance')",
+                (account,)).fetchone()[0]
+            if active:
+                raise ApiError(409, "tasks_active", f"账号还有 {active} 个未完成任务，不能删除")
+            migration = connection.execute("SELECT account FROM legacy_migration WHERE id=1").fetchone()
+            if migration and migration[0] == account:
+                raise ApiError(409, "migration_account", "该账号是迁移锚点账号，不能删除")
+            for (sid,) in connection.execute("SELECT id FROM autonomy_sessions WHERE account=?", (account,)).fetchall():
+                connection.execute("DELETE FROM autonomy_evidence WHERE session_id=?", (sid,))
+                connection.execute("DELETE FROM autonomy_trials WHERE session_id=?", (sid,))
+            connection.execute("DELETE FROM autonomy_enrollment WHERE account=?", (account,))
+            connection.execute("DELETE FROM autonomy_sessions WHERE account=?", (account,))
+            connection.execute("DELETE FROM identity_aliases WHERE account=?", (account,))
+            connection.execute("DELETE FROM usage_samples WHERE account=?", (account,))
+            connection.execute("DELETE FROM usage WHERE account=?", (account,))
+            connection.execute("DELETE FROM node_settings WHERE account=?", (account,))
+            connection.execute("DELETE FROM nodes WHERE account=?", (account,))
+            self.event(connection, "node_deleted", "admin", account=account)
+            return {"ok": True, "account": account}
+
+    def terminate_task(self, token: str, data: dict) -> dict:
+        self.require_admin(token)
+        task_id = text(data, "id", 128)
+        if data.get("confirm") is not True:
+            raise ApiError(400, "confirmation_required", "请确认终止该任务")
+        with self.session(write=True) as connection:
+            task = connection.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+            if not task:
+                raise ApiError(404, "unknown_task", "任务不存在")
+            if task["status"] not in ("queued", "running"):
+                raise ApiError(409, "not_terminable", "只有待领取或执行中的任务可以终止")
+            now = time.time()
+            connection.execute("UPDATE tasks SET status='terminated',updated=? WHERE id=?", (now, task_id))
+            connection.execute(
+                "UPDATE executions SET state='terminated' WHERE task_id=? AND state='running'", (task_id,))
+            self.event(connection, "task_terminated", "admin", task_id=task_id)
+            return {"ok": True, "id": task_id, "status": "terminated"}
+
     def toggle(self, token: str, data: dict) -> dict:
         self.require_admin(token)
         account = account_name(data)

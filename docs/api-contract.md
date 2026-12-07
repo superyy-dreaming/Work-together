@@ -91,3 +91,10 @@ finish 在同一事务内核对执行者、可选代次、任务 running，再�
 
 
 账号规范身份、渐进迁移、执行占用和独立结构化用量协议见[账号统一专项](account-unification.md)。新增接口不要求旧节点马上改变文本领取或回传；仅被明确迁移的旧全局入口停止新领取。
+
+
+## 云端同步的管理操作
+
+2026-12-07新增 `POST /api/nodes/delete`（管理员，`account,confirm:true`）、`POST /api/tasks/terminate`（管理员，`id,confirm:true`），以及 `POST /api/verification/complete`（管理员，`account,confirm:true`）。任务和执行记录增加 `terminated` 状态。
+
+当前终止直接释放平台执行槽、拒绝旧结果，不向Muse发停止指令；不能描述为真实执行已停止。删除账号会清除接入、验证和用量记录；当前只核对指定任务的未完成状态，公共池待验收结果的执行账号检查存在缺口。一键验证会生成证据字段，不能当作外部实际采证。详细边界、同步范围与未修复项见[同步记录](cloud-sync-2026-12-07.md)。

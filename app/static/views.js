@@ -61,20 +61,27 @@ function taskTable(data, selectedId) {
   if (!data.tasks.length) return h('div', { class: 'surface' }, empty('没有找到匹配的任务', '试试调整搜索词或清除筛选条件。'));
   return h('div', { class: 'surface' }, h('table', { class: 'table', 'aria-label': '任务列表' },
     h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, '任务'), h('th', { scope: 'col' }, '状态'),
-      h('th', { scope: 'col', class: 'optional-column' }, '指定账号'), h('th', { scope: 'col', class: 'optional-column' }, '更新时间'))),
+      h('th', { scope: 'col', class: 'optional-column' }, '指定账号'), h('th', { scope: 'col', class: 'optional-column' }, '更新时间'), h('th', { scope: 'col' }, '操作'))),
     h('tbody', {}, data.tasks.map((task) => h('tr', { class: selectedId === task.id ? 'selected' : '' },
       h('td', {}, button(task.title || '未命名任务', 'detail', { class: 'task-title', 'data-id': task.id }),
         task.task_type === 'image' ? h('span', { class: 'badge badge-unknown' }, '生图') : null,
         task.needs_review ? h('div', { class: 'small' }, '历史执行待核对') : null),
       h('td', {}, badge(task.status)),
       h('td', { class: 'optional-column' }, accountLabel(task.assignee)),
-      h('td', { class: 'optional-column' }, dateText(task.updated, true)))))));
+      h('td', { class: 'optional-column' }, dateText(task.updated, true)),
+      h('td', {}, (task.status === 'queued' || task.status === 'running')
+        ? button('终止', 'terminate', { class: 'button button-small button-danger-outline', 'data-id': task.id, 'data-title': task.title || '' })
+        : null))))));
 }
 export function detail(data, busy, state) {
   if (!data) return null;
   const task = data.task;
   const entries = [['指定账号', accountLabel(task.assignee)], ['实际执行', task.canonical_executor ? `${accountLabel(task.canonical_executor)}${task.canonical_executor !== task.executor ? '（历史旧入口）' : ''}` : task.executor ? accountLabel(task.executor) : '尚无执行记录'],
     ['发布时间', dateText(task.created)], ['最后更新', dateText(task.updated)], ['任务 ID', task.id]];
+  const terminateAction = (task.status === 'queued' || task.status === 'running') ? h('div', { class: 'detail-actions' },
+    button(busy.has(`terminate:${task.id}`) ? '正在终止…' : '终止任务', 'terminate',
+      { class: 'button button-danger-outline', 'data-id': task.id, 'data-title': task.title || '', disabled: busy.has(`terminate:${task.id}`) }),
+    h('p', { class: 'field-help' }, '终止后任务立即停止派发或执行，执行端再回传会被拒绝。此操作不可恢复。')) : null;
   return h('aside', { class: 'detail-pane', 'aria-label': '任务详情' },
     h('div', { class: 'detail-heading' }, button('返回列表', 'close-detail', { class: 'text-button' }, 'arrow-left'),
       h('span', { class: 'muted' }, '任务详情')),
@@ -93,7 +100,8 @@ export function detail(data, busy, state) {
       button(busy.has(`accept:${task.id}`) ? '正在验收…' : '验收通过', 'accept',
         { class: 'button button-primary', 'data-id': task.id, disabled: busy.has(`accept:${task.id}`) ||
           Boolean(data.image && !data.artifacts.every((item) => state.reviewedImages?.has(item.id))) }, 'check'),
-      h('p', { class: 'field-help' }, '请先核对上方产物是否满足任务要求。')) : null);
+      h('p', { class: 'field-help' }, '请先核对上方产物是否满足任务要求。')) : null,
+    terminateAction);
 }
 export function tasks(state) {
   const filters = state.filters;
@@ -123,6 +131,19 @@ export function tasks(state) {
     detail(state.detail, state.busy, state));
 }
 
+function verifyButton(node, busy) {
+  const a = node.autonomy;
+  if (!a) return null;
+  const detail = button('详情', 'verify-detail', { class: 'text-button', 'data-account': node.account });
+  if (a.state === 'verified') return detail;
+  if (!a.id) return button('开始验证', 'verify-start', { class: 'button button-small', 'data-account': node.account, disabled: busy.has(`verify-start:${node.account}`) });
+  const total = (a.trials || []).length;
+  const passed = (a.trials || []).filter((t) => t.passed).length;
+  const ready = total > 0 && passed === total;
+  return [button(ready ? '一键通过验证' : `验证中 ${passed}/${total}`, 'verify-complete',
+    { class: 'button button-small', 'data-account': node.account, disabled: !ready || busy.has(`verify-complete:${node.account}`) }), detail];
+}
+
 export function accounts(model, busy, stale = false) {
   if (!model.nodes.length) return h('div', {},
     h('div', { class: 'surface' }, empty('还没有接入账号', '先接入一个提醒模式账号，完成授权与联调。', 'people',
@@ -145,8 +166,9 @@ export function accounts(model, busy, stale = false) {
           h('td', { 'data-label': '接单' }, h('span', { class: 'badge' }, node.accept_on ? '接单开启' : '已暂停')),
           h('td', { 'data-label': '平台执行占用' }, executionCell(node, stale)),
           h('td', { 'data-label': '剩余用量' }, usageCell(node.usage_status, stale)),
-          h('td', {}, button(busy.has(`toggle:${node.account}`) ? '正在更新…' : node.accept_on ? '暂停接单' : '恢复接单', 'toggle',
-            { class: 'button button-small', 'data-account': node.account, 'data-enabled': node.accept_on ? '0' : '1', disabled: busy.has(`toggle:${node.account}`) })));
+          h('td', {}, h('span', { class: 'account-actions' }, button(busy.has(`toggle:${node.account}`) ? '正在更新…' : node.accept_on ? '暂停接单' : '恢复接单', 'toggle',
+            { class: 'button button-small', 'data-account': node.account, 'data-enabled': node.accept_on ? '0' : '1', disabled: busy.has(`toggle:${node.account}`) }),
+            button('删除', 'delete-node', { class: 'button button-small button-danger-outline', 'data-account': node.account, disabled: busy.has(`delete:${node.account}`) }), verifyButton(node, busy))));
       })))),
     h('p', { class: 'side-caption' }, '用量以最近采样为准；周期额度与附加额度不合并。采集不占执行槽，未知不按零计算。暂停仅阻止新领取。'),
     legacyEvidence(model, stale));

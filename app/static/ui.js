@@ -17,7 +17,7 @@ export const icon = (name) => h('img', { src: `/static/icons/${name}.svg`, alt: 
 export const button = (label, action, attrs = {}, iconName = '') => h('button',
   { type: 'button', class: 'button', 'data-action': action, ...attrs },
   iconName ? icon(iconName) : null, label);
-export const statusNames = { queued: '待领取', running: '执行中', pending_acceptance: '待验收', accepted: '已验收' };
+export const statusNames = { queued: '待领取', running: '执行中', pending_acceptance: '待验收', accepted: '已验收', terminated: '已终止' };
 export const modeNames = { autonomous: '自主执行', reminder: '提醒模式', unknown: '模式未确认' };
 export const accountLabel = (value) => value === '__legacy_global__' ? '旧全局接入（未映射）' : value || '任务池';
 export const badge = (status) => h('span', { class: `badge badge-${Object.hasOwn(statusNames, status) ? status : 'unknown'}` }, statusNames[status] || '未知状态');
@@ -50,7 +50,7 @@ export function taskRows(tasks, title, description) {
 }
 export const eventNames = {
   task_created: '发布了任务', task_claimed: '领取了任务', task_submitted: '提交了结果',
-  task_accepted: '验收通过', node_created: '接入了账号', node_paused: '暂停接单',
+  task_accepted: '验收通过', task_terminated: '终止了任务', node_deleted: '删除了账号', node_created: '接入了账号', node_paused: '暂停接单',
   node_resumed: '恢复接单', credentials_rotated: '轮换了接入凭据',
   legacy_identity_linked: '关联了旧入口身份', legacy_migration_verified: '验证了独立接入', legacy_retired: '退役了旧入口',
   dispatch_frozen: '暂停了新派发', dispatch_resumed: '恢复了新派发',
