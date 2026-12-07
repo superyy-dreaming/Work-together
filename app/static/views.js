@@ -152,10 +152,13 @@ export function settings(state) {
     h('ol', { class: 'instruction-list' }, h('li', {}, '核对公司账号归属与执行边界。'), h('li', {}, '先完成一次测试任务的领取、回传与验收。'),
       h('li', {}, '自主模式正常运行必须零批准卡、零主人介入。')));
   const credentials = state.credentials;
+  const copying = Boolean(state.credentialCopy?.pending);
+  const copyFeedback = state.credentialCopy;
   const credentialField = (label, name, value) => field(label,
     h('div', { class: 'inline-field', id: `${name}-group` },
       h('input', { id: `${name}-value`, type: state.revealed ? 'text' : 'password', value, readOnly: true, 'aria-label': label, autocomplete: 'off' }),
-      button('复制', 'copy', { class: 'button button-small', 'data-field': name, 'aria-label': `复制${label}` }, 'copy')));
+      button('复制', 'copy', { class: 'button button-small', 'data-field': name,
+        disabled: copying, 'aria-label': `复制${label}` }, 'copy')));
   const existing = h('section', { class: 'surface panel-body' }, h('h2', {}, '查看已有配置'),
     h('p', { class: 'muted' }, '查看不会更换凭据，也不会中断现有节点。'),
     field('选择账号', h('select', { id: 'credential-account', value: state.selectedAccount },
@@ -166,6 +169,19 @@ export function settings(state) {
     credentials ? h('div', { class: 'credential-box' },
       h('div', { class: 'section-heading' }, h('h3', { class: 'account-name' }, credentials.account),
         button(state.revealed ? '隐藏凭据' : '显示凭据', 'reveal', { class: 'text-button' })),
+      h('div', { class: 'configuration-copy' },
+        button(copying && copyFeedback.field === 'all' ? '正在复制…' : '复制全部接入配置', 'copy',
+          { class: 'button button-primary', 'data-field': 'all', disabled: copying,
+            'aria-describedby': 'configuration-copy-help' }, 'copy'),
+        h('p', { id: 'configuration-copy-help', class: 'field-help' },
+          '一次复制该账号的完整 JSON 配置，含执行模式、接口地址、凭据及接入步骤。请仅粘贴到受信任的账号。'),
+        h('p', { id: 'configuration-copy-status',
+          class: `copy-feedback${copyFeedback?.error ? ' field-error' : ''}`,
+          role: copyFeedback?.error ? 'alert' : 'status', 'aria-atomic': 'true' }, copyFeedback?.message || ''),
+        copyFeedback?.error && copyFeedback.text ? h('details', { class: 'manual-copy' },
+          h('summary', {}, '展开内容，手动复制'),
+          field('待复制内容（含凭据）', h('textarea', { id: 'manual-configuration',
+            rows: 8, readOnly: true, spellcheck: 'false', value: copyFeedback.text }))) : null),
       credentialField('轮询地址', 'poll', new URL(credentials.poll_url, location.origin).href),
       credentialField('轮询句柄', 'handle', credentials.poll_handle),
       credentialField('执行令牌', 'token', credentials.exec_token),

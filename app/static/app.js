@@ -1,6 +1,7 @@
 import { request, setToken } from './api.js';
 import { h, dateText } from './ui.js';
 import { disconnected, overview, tasks, accounts, settings } from './views.js';
+import { connectionConfig, writeClipboard } from './connection-config.js';
 
 const $ = (id) => document.getElementById(id);
 const routes = {
@@ -13,7 +14,7 @@ const state = {
   view: 'overview', model: null, taskData: null, detail: null,
   filters: { q: '', draft: '', status: '', assignee: '', page: 1 },
   busy: new Set(), listLoading: false, refreshing: false,
-  credentials: null, selectedAccount: '', revealed: false,
+  credentials: null, selectedAccount: '', revealed: false, credentialCopy: null,
   nodeDraft: { account: '', mode: 'reminder' }, nodeError: '',
 };
 let session = 0;
@@ -78,7 +79,7 @@ function disconnect(showMessage = true) {
   detailRequest += 1;
   refreshRequest += 1;
   setToken('');
-  Object.assign(state, { model: null, taskData: null, detail: null, credentials: null, revealed: false, refreshing: false, listLoading: false });
+  Object.assign(state, { model: null, taskData: null, detail: null, credentials: null, credentialCopy: null, revealed: false, refreshing: false, listLoading: false });
   state.busy.clear();
   document.querySelectorAll('dialog[open]').forEach((dialog) => dialog.close());
   $('admin-token').value = '';
@@ -156,6 +157,7 @@ function navigate(view) {
     state.detail = null;
     detailRequest += 1;
     state.credentials = null;
+    state.credentialCopy = null;
     state.revealed = false;
   }
   state.view = next;
@@ -263,6 +265,7 @@ $('rotate-form').addEventListener('submit', async (event) => {
       account: state.credentials.account, credential_version: state.credentials.credential_version, confirm: true,
     }, (result) => {
       state.credentials = result;
+      state.credentialCopy = null;
       state.revealed = false;
       $('rotate-dialog').close();
       toast('凭据已轮换，请更新节点配置并重新验证');
@@ -289,6 +292,7 @@ $('content').addEventListener('submit', async (event) => {
       await mutate('node-create', '/api/nodes', { ...state.nodeDraft }, (result) => {
         state.selectedAccount = result.account;
         state.credentials = result;
+        state.credentialCopy = null;
         state.revealed = false;
         state.nodeDraft.account = '';
         toast('账号配置已创建，请完成节点验证');
@@ -311,6 +315,7 @@ $('content').addEventListener('change', (event) => {
   if (event.target.id === 'credential-account') {
     state.selectedAccount = event.target.value;
     state.credentials = null;
+    state.credentialCopy = null;
     state.revealed = false;
     render();
   }
@@ -364,12 +369,14 @@ document.addEventListener('click', async (event) => {
         if (state.busy.has('credentials')) break;
         const current = session;
         const account = state.selectedAccount;
+        state.credentialCopy = null;
         state.busy.add('credentials');
         render();
         try {
           const result = await request(`/api/nodes/${encodeURIComponent(account)}`);
           if (current === session && state.view === 'settings' && account === state.selectedAccount) {
             state.credentials = result;
+            state.credentialCopy = null;
             state.revealed = false;
           }
         } finally {
@@ -382,14 +389,37 @@ document.addEventListener('click', async (event) => {
         render();
         break;
       case 'copy': {
-        if (!state.credentials) break;
-        const values = { token: state.credentials.exec_token, handle: state.credentials.poll_handle,
-          poll: new URL(state.credentials.poll_url, location.origin).href };
+        const credentials = state.credentials;
+        if (!credentials || credentials.account !== state.selectedAccount || state.credentialCopy?.pending) break;
+        const node = state.model.nodes.find((item) => item.account === state.selectedAccount);
+        const field = target.dataset.field;
+        const hadFocus = document.activeElement === target;
+        const operation = { field, pending: true, error: false, message: '', text: '' };
+        state.credentialCopy = operation;
         try {
-          await navigator.clipboard.writeText(values[target.dataset.field]);
-          toast('已复制，请仅在受信任的节点配置中使用');
-        } catch {
-          notice('浏览器未允许复制。可以显示凭据后手动选择复制。', true);
+          const values = { token: credentials.exec_token, handle: credentials.poll_handle,
+            poll: new URL(credentials.poll_url, location.origin).href };
+          operation.text = field === 'all' ? connectionConfig(credentials, node, location.origin) : values[field];
+          // 在点击事件内立即写入，避免异步读取凭据消耗浏览器的用户激活。
+          const writing = writeClipboard(operation.text);
+          render();
+          await writing;
+          if (state.credentialCopy === operation) {
+            operation.message = field === 'all' ? `已复制 ${credentials.account} 的全部接入配置。` : '已复制所选配置。';
+            operation.text = '';
+          }
+        } catch (error) {
+          if (state.credentialCopy === operation) {
+            operation.error = true;
+            operation.message = error.message;
+          }
+        } finally {
+          if (state.credentialCopy === operation) {
+            const restoreFocus = hadFocus && document.activeElement === document.body;
+            operation.pending = false;
+            render();
+            if (restoreFocus) document.querySelector(`[data-action="copy"][data-field="${CSS.escape(field)}"]`)?.focus({ preventScroll: true });
+          }
         }
         break;
       }

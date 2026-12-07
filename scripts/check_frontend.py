@@ -23,6 +23,11 @@ def main() -> int:
             print(f"{path.name}:\n{result.stderr}", file=sys.stderr)
             return 1
     print(f"前端 ES module 语法：{len(files)} 个文件通过")
+    tests = sorted((ROOT / "tests/frontend").glob("*.test.mjs"))
+    if tests:
+        result = subprocess.run([node, "--test", *(str(path) for path in tests)], cwd=ROOT)
+        if result.returncode:
+            return result.returncode
     return 0
 
 
