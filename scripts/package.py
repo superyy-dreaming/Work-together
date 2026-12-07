@@ -17,6 +17,8 @@ STATIC_SUFFIXES = {".css", ".js", ".html", ".svg", ".png", ".webp", ".ico", ".wo
 PUBLIC_MARKDOWN = "app/static/muse-onboarding.md"
 DOCUMENT_FILES = (
     "docs/account-unification.md",
+    "docs/release-unification-2026-12-07.md",
+    "docs/yara-unification-handoff.md",
     "docs/delivery-account-unification.md",
     'README.md',
     'AGENTS.md',
