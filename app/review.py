@@ -224,6 +224,12 @@ class Review:
             try:
                 row = self.current(c, job)
                 checks = check_result(row["policy"], json.loads(row["criteria"]), row["result"])
+                image = self.s.images.get(c, row["id"])
+                if image:
+                    artifacts = self.s.images.artifacts(c, row["id"])
+                    checks = {"complete": False, "passed": len(artifacts) == image["count"],
+                              "items": [f"已收到 {len(artifacts)}/{image['count']} 张 PNG，格式与比例已核对"],
+                              "note": "技术检查不判断画面质量、文字准确性或提示词符合度，须逐张人工验收"}
                 state = "awaiting_human"
                 decision = None
                 if row["status"] == "accepted":

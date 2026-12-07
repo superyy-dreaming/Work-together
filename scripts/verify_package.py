@@ -1,5 +1,8 @@
 """在临时目录核对发布包及哈希，再以随机测试凭据启动并完成真实 HTTP 流程。"""
 import argparse
+import base64
+import struct
+import zlib
 import hashlib
 import json
 import os
@@ -135,6 +138,28 @@ def smoke(directory: Path) -> None:
             item = request("/api/reviews/claim", {"event_id": event["event_id"]}, publisher["review_token"])
             request("/api/reviews/ack", {"event_id": event["event_id"], "receipt": item["receipt"]},
                     publisher["review_token"])
+            # 生图路径使用合成 PNG，不调用生成模型、不冒充 Muse 能力验证。
+            image_task = request("/api/tasks", {
+                "title": "发布包生图协议测试", "task_type": "image", "assignee": worker["account"],
+                "generation_authorized": True, "criteria": "合成纯色方形协议样本",
+                "image": {"prompt": "蓝色方形", "count": 1, "aspect_ratio": "1:1"}})
+            if request(worker["poll_url"], auth="")["has_task"]:
+                raise RuntimeError("旧轮询误派生图任务")
+            if not request(worker["poll_url"] + "?image_protocol=1", auth="")["has_task"]:
+                raise RuntimeError("生图轮询不可用")
+            image_execution = request("/api/tasks/claim", {
+                "dispatch_id": image_task["dispatch_id"], "image_protocol": 1}, worker["exec_token"])
+            def chunk(kind, value):
+                return struct.pack(">I", len(value)) + kind + value + struct.pack(">I", zlib.crc32(kind + value) & 0xffffffff)
+            png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 64, 64, 8, 2, 0, 0, 0))
+                   + chunk(b"IDAT", zlib.compress((b"\0" + b"\x22\x66\xaa" * 64) * 64)) + chunk(b"IEND", b""))
+            binding = {"dispatch_id": image_task["dispatch_id"], "attempt_id": image_execution["attempt_id"], "epoch": 1}
+            artifact = request("/api/tasks/images", {**binding, "slot": 1, "alt": "合成蓝色方形",
+                "png_base64": base64.b64encode(png).decode()}, worker["exec_token"])
+            request("/api/tasks/finish", {**binding, "result": "合成协议样本"}, worker["exec_token"])
+            if request("/api/images/" + artifact["id"]) != png:
+                raise RuntimeError("图片产物读取不一致")
+            request("/api/tasks/accept", {"id": image_task["id"], "reviewed_images": [artifact["id"]]})
             session = request("/api/verification/start", {
                 "account": worker["account"], "adapter": "package-smoke-v1",
                 "budget": "3 synthetic tasks", "scope_confirmed": True})

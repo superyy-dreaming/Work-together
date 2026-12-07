@@ -1,4 +1,5 @@
 import { h, icon, button, badge, heading, taskRows, empty, activity, field, accountLabel, dateText, modeNames, statusNames } from './ui.js';
+import { imageSection } from './task-images.js';
 import { autonomyPanel, publisherPanel, reviewPanel, qualificationBadge, workerStatus } from './governance.js';
 import { contactBadge, contactTime, connectionEvidence, legacyEvidence } from './node-contact.js';
 
@@ -62,6 +63,7 @@ function taskTable(data, selectedId) {
       h('th', { scope: 'col', class: 'optional-column' }, '指定账号'), h('th', { scope: 'col', class: 'optional-column' }, '更新时间'))),
     h('tbody', {}, data.tasks.map((task) => h('tr', { class: selectedId === task.id ? 'selected' : '' },
       h('td', {}, button(task.title || '未命名任务', 'detail', { class: 'task-title', 'data-id': task.id }),
+        task.task_type === 'image' ? h('span', { class: 'badge badge-unknown' }, '生图') : null,
         task.needs_review ? h('div', { class: 'small' }, '历史执行待核对') : null),
       h('td', {}, badge(task.status)),
       h('td', { class: 'optional-column' }, accountLabel(task.assignee)),
@@ -79,6 +81,7 @@ export function detail(data, busy, state) {
       h('dl', { class: 'detail-meta' }, entries.map(([term, definition]) => [h('dt', {}, term), h('dd', {}, definition)])),
       task.needs_review ? h('p', { class: 'warning-copy' }, '该任务来自旧版本，没有领取归属证据。请先核对执行端状态，平台不会自动重派。') : null,
       h('section', { class: 'detail-section' }, h('h3', {}, '任务要求'), h('div', { class: 'prose' }, task.details || '未填写任务要求')),
+      imageSection(data, state),
       h('section', { class: 'detail-section' }, h('h3', {}, '执行结果'),
         h('div', { class: 'prose' }, task.result || (task.status === 'queued' ? '等待账号领取并执行。' : '尚未回传结果。'))),
       reviewPanel(data.review, task, state),
@@ -87,7 +90,8 @@ export function detail(data, busy, state) {
         activity(data.events))),
     task.status === 'pending_acceptance' ? h('div', { class: 'detail-actions' },
       button(busy.has(`accept:${task.id}`) ? '正在验收…' : '验收通过', 'accept',
-        { class: 'button button-primary', 'data-id': task.id, disabled: busy.has(`accept:${task.id}`) }, 'check'),
+        { class: 'button button-primary', 'data-id': task.id, disabled: busy.has(`accept:${task.id}`) ||
+          Boolean(data.image && !data.artifacts.every((item) => state.reviewedImages?.has(item.id))) }, 'check'),
       h('p', { class: 'field-help' }, '请先核对上方产物是否满足任务要求。')) : null);
 }
 export function tasks(state) {

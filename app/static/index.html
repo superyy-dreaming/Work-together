@@ -62,8 +62,10 @@
   <dialog id="task-dialog" class="dialog-wide" aria-labelledby="task-heading">
     <form id="task-form">
       <div class="dialog-heading"><h2 id="task-heading">发布任务</h2><button type="button" class="icon-button" data-close="task-dialog" aria-label="关闭发布窗口"><img src="/static/icons/x.svg" alt=""></button></div>
-      <p class="muted">支持整理、摘要和改写。把材料与验收要求一起写清楚。</p>
+      <p class="muted">选择任务类型，写清产物要求与验收标准。</p>
+      <div class="field"><label for="task-type">任务类型</label><select id="task-type" name="task_type"><option value="text">文本：整理、摘要、改写</option><option value="image">生图：生成图片并回传</option></select></div>
       <div class="field"><label for="task-title">任务标题</label><input id="task-title" name="title" maxlength="160" required placeholder="例如：整理产品周会纪要"></div>
+      <div id="task-image-fields" hidden></div>
       <div class="field"><label for="task-details">材料与验收要求</label><textarea id="task-details" name="details" rows="7" maxlength="50000" required placeholder="粘贴纯文本材料，说明产物需要包含的章节和格式。" aria-describedby="task-help"></textarea><p id="task-help" class="field-help">仅限自包含纯文本，不支持附件与外部链接。允许回传本平台；禁止付款、删除、向其他目的地发送和执行命令。</p></div>
       <div class="field"><label for="task-assignee">执行账号</label><select id="task-assignee" name="assignee"><option value="">进入任务池，由可用账号领取</option></select></div>
       <div id="task-policy-fields"></div>

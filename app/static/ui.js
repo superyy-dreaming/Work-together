@@ -52,6 +52,7 @@ export const eventNames = {
   task_created: '发布了任务', task_claimed: '领取了任务', task_submitted: '提交了结果',
   task_accepted: '验收通过', node_created: '接入了账号', node_paused: '暂停接单',
   node_resumed: '恢复接单', credentials_rotated: '轮换了接入凭据',
+  image_authorized: '确认了本次生图授权', image_uploaded: '上传了图片产物',
 };
 export function activity(events) {
   if (!events.length) return h('p', { class: 'side-caption' }, '新操作会记录在这里。历史操作不补造记录。');

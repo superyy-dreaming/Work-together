@@ -1,8 +1,10 @@
 import { h, field } from './ui.js';
+import { mountImageFields, updateImageFields, imagePayload } from './task-images.js';
 
 export function mountPolicy(container, role) {
   if (container.dataset.role === role && container.childElementCount) { updatePolicy(); return; }
   container.dataset.role = role;
+  mountImageFields(document.getElementById('task-image-fields'), role);
   container.replaceChildren(
     field('验收方式', h('select', { id: 'review-policy', name: 'review_policy' },
       h('option', { value: 'manual' }, '人工验收'),
@@ -23,20 +25,29 @@ export function mountPolicy(container, role) {
         h('input', { type: 'checkbox', id: 'sort-authorized', name: 'rules_authorized' }),
         '我确认全部要求都能由此契约核验，授权平台自动决定')));
   container.querySelector('#review-policy').addEventListener('change', updatePolicy);
+  document.getElementById('task-type').onchange = updatePolicy;
   updatePolicy();
 }
 function updatePolicy() {
+  const image = document.getElementById('task-type').value === 'image';
+  const policy = document.getElementById('review-policy');
+  if (image) policy.value = 'manual';
+  for (const option of policy.options) option.disabled = option.value !== 'manual' &&
+    (image || option.value === 'assisted' && document.getElementById('task-policy-fields').dataset.role !== 'publisher');
+  updateImageFields(image);
   const rules = document.getElementById('review-policy').value === 'rules';
   document.getElementById('sort-contract').hidden = !rules;
   document.getElementById('manual-criteria').hidden = rules;
   const details = document.getElementById('task-details');
-  details.closest('.field').hidden = rules;
-  details.required = !rules;
+  details.closest('.field').hidden = rules || image;
+  details.required = !rules && !image;
+  document.getElementById('review-criteria').required = image;
   document.getElementById('sort-records').required = rules;
   document.getElementById('sort-key').required = rules;
   document.getElementById('sort-authorized').required = rules;
 }
 export function policyPayload(form) {
+  if (form.get('task_type') === 'image') return imagePayload(form);
   const policy = form.get('review_policy') || 'manual';
   if (policy !== 'rules') return { review_policy: policy, criteria: form.get('criteria') || '', details: form.get('details') };
   let records;

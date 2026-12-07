@@ -1,5 +1,7 @@
 # 生产版本接口契约
 
+生图类型与图片回传增量见[生图任务 v1](image-tasks.md)。旧节点不加 `image_protocol=1` 只收到文本任务，图片不占用旧节点协议。
+
 本文件保留既有节点兼容契约；自主验证与审核增量详见 [专项接口说明](acceptance-and-verification.md)。[原版契约](source/api-contract-baseline.md)仅保留作历史对照。实际节点验证范围见[生产发布记录](release-2026-12-07.md)。时间戳均为 Unix 秒；浏览器按用户系统时区展示。
 
 ## 身份与兼容边界

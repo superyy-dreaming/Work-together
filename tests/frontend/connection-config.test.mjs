@@ -56,6 +56,16 @@ test('自主配置包含独立验证协议，明确资格尚未通过', () => {
   assert.equal(result.verification.requested_mode, 'autonomous');
 });
 
+test('可选生图配置保留旧轮询，新增地址绑定当前平台', () => {
+  const result = JSON.parse(connectionConfig({ ...credentials, image_generation: {
+    poll_url: 'https://other.invalid/', note: '需适配和单次授权',
+  } }, node, 'https://team.example.invalid'));
+  assert.equal(result.poll_url, 'https://team.example.invalid/poll/test-handle');
+  assert.equal(result.image_generation.poll_url, result.poll_url + '?image_protocol=1');
+  assert.equal(result.image_generation.upload_url, 'https://team.example.invalid/api/tasks/images');
+  assert.equal(result.image_generation.protocol, 1);
+});
+
 test('等待剪贴板确认后成功，拒绝或不支持时提供明确错误', async () => {
   let completed = false;
   let release;

@@ -85,6 +85,16 @@ SCHEMA = (
         gate TEXT NOT NULL, source TEXT NOT NULL, payload TEXT NOT NULL,
         actor TEXT NOT NULL, created REAL NOT NULL)""",
     """INSERT OR IGNORE INTO schema_migrations VALUES(3, datetime('now'))""",
+    """CREATE TABLE IF NOT EXISTS image_tasks(
+        task_id TEXT PRIMARY KEY REFERENCES tasks(id), spec TEXT NOT NULL,
+        authorized_by TEXT NOT NULL, credential_version INTEGER NOT NULL, created REAL NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS image_artifacts(
+        id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES image_tasks(task_id),
+        attempt_id TEXT NOT NULL REFERENCES executions(attempt_id), slot INTEGER NOT NULL,
+        width INTEGER NOT NULL, height INTEGER NOT NULL, size INTEGER NOT NULL,
+        sha256 TEXT NOT NULL, alt TEXT NOT NULL, data BLOB NOT NULL,
+        created REAL NOT NULL, mime TEXT NOT NULL, UNIQUE(task_id,slot))""",
+    """INSERT OR IGNORE INTO schema_migrations VALUES(4, datetime('now'))""",
 )
 
 

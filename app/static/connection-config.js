@@ -34,6 +34,14 @@ export function connectionConfig(credentials, node, origin) {
       qualification: node.autonomy?.state || 'unverified',
       requested_mode: node.autonomy?.requested_mode || node.mode,
     } } : {}),
+    ...(credentials.image_generation ? { image_generation: {
+      protocol: 1,
+      poll_url: `${poll.href}${poll.search ? '&' : '?'}image_protocol=1`,
+      claim_url: `${platform}/api/tasks/claim`,
+      upload_url: `${platform}/api/tasks/images`,
+      finish_url: `${platform}/api/tasks/finish`,
+      note: credentials.image_generation.note,
+    } } : {}),
   }, null, 2);
 }
 

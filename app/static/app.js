@@ -3,6 +3,7 @@ import { h, dateText } from './ui.js';
 import { disconnected, overview, tasks, accounts, settings } from './views.js';
 import { governanceSubmit, governanceAction, trackGovernance, clearGovernance } from './governance.js';
 import { mountPolicy, policyPayload } from './task-policy.js';
+import { clearImages, hydrateImages } from './task-images.js';
 import { connectionConfig, writeClipboard } from './connection-config.js';
 
 const $ = (id) => document.getElementById(id);
@@ -17,6 +18,7 @@ const state = {
   filters: { q: '', draft: '', status: '', assignee: '', page: 1 },
   busy: new Set(), listLoading: false, refreshing: false,
   refreshError: false,
+  reviewedImages: new Set(),
   credentials: null, selectedAccount: '', revealed: false, credentialCopy: null,
   nodeDraft: { account: '', mode: 'reminder' }, nodeError: '',
 };
@@ -26,6 +28,16 @@ let detailRequest = 0;
 let refreshRequest = 0;
 let toastTimer;
 let detailTrigger;
+
+$('content').addEventListener('change', (event) => {
+  const id = event.target.dataset.reviewImage;
+  if (!id || !state.detail?.image) return;
+  if (event.target.checked) state.reviewedImages.add(id);
+  else state.reviewedImages.delete(id);
+  const accept = $('content').querySelector('[data-action="accept"]');
+  if (accept) accept.disabled = state.busy.has(`accept:${state.detail.task.id}`) ||
+    !state.detail.artifacts.every((item) => state.reviewedImages.has(item.id));
+});
 
 function notice(message = '', error = false) {
   $('notice').textContent = message;
@@ -76,6 +88,7 @@ function render() {
     settings: () => settings(state),
   })[state.view]();
   $('content').replaceChildren(content);
+  hydrateImages(connected && state.view === 'tasks' ? state.detail : null);
   if (focusSelector) $('content').querySelector(focusSelector)?.focus({ preventScroll: true });
 }
 function disconnect(showMessage = true) {
@@ -85,6 +98,8 @@ function disconnect(showMessage = true) {
   refreshRequest += 1;
   setToken('');
   clearGovernance();
+  clearImages();
+  state.reviewedImages.clear();
   state.publisherCredentials = null; state.publisherCopyText = ''; state.publisherCopyError = '';
   $('task-form').reset();
   $('task-policy-fields').replaceChildren();
@@ -158,6 +173,7 @@ async function loadDetail(id, focus = true) {
   try {
     const data = await request(`/api/tasks/${encodeURIComponent(id)}`);
     if (current !== session || requestId !== detailRequest || state.view !== 'tasks') return;
+    if (state.detail?.task.id !== data.task.id) state.reviewedImages.clear();
     state.detail = data;
     render();
     if (focus) $('detail-title')?.focus({ preventScroll: true });
@@ -387,7 +403,8 @@ document.addEventListener('click', async (event) => {
         await loadTasks();
         break;
       case 'accept':
-        await mutate(`accept:${target.dataset.id}`, '/api/tasks/accept', { id: target.dataset.id }, () => toast('验收通过，任务已完成'));
+        await mutate(`accept:${target.dataset.id}`, '/api/tasks/accept', { id: target.dataset.id,
+          ...(state.detail?.image ? { reviewed_images: [...state.reviewedImages] } : {}) }, () => toast('验收通过，任务已完成'));
         break;
       case 'toggle':
         await mutate(`toggle:${target.dataset.account}`, '/api/nodes/toggle',

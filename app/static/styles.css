@@ -364,3 +364,13 @@
     .toast { left:50%; width:max-content; }
   }
 }
+.image-gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 20px; }
+.image-artifact { min-width: 0; margin: 0; }
+.image-preview { min-height: 160px; display: grid; place-items: center; padding: 8px; background: var(--canvas); border: 1px solid var(--line); border-radius: 6px; }
+.image-preview img { display: block; width: 100%; height: auto; max-height: 420px; object-fit: contain; }
+.image-artifact figcaption { margin-top: 12px; overflow-wrap: anywhere; }
+.image-artifact figcaption p { margin: 4px 0 8px; }
+.image-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.image-actions a { text-decoration: none; }
+.image-artifact .check-field { margin-top: 12px; }
+@media (max-width: 767px) { .image-gallery { grid-template-columns: 1fr; } }

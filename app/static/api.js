@@ -12,6 +12,21 @@ export class RequestError extends Error {
   }
 }
 
+export async function imageBlob(id, signal) {
+  let response;
+  try {
+    response = await fetch(`/api/images/${encodeURIComponent(id)}`, {
+      headers: { Authorization: `Bearer ${token}` }, cache: 'no-store', credentials: 'omit', signal,
+    });
+  } catch {
+    throw new Error('图片暂未加载，请检查连接后重试。');
+  }
+  if (!response.ok || response.headers.get('Content-Type') !== 'image/png') {
+    throw new Error(response.status === 401 ? '查看图片的授权已失效，请重新连接平台。' : '图片暂不可用，请重试或联系运维核对。');
+  }
+  return response.blob();
+}
+
 export async function request(path, body) {
   let response;
   try {

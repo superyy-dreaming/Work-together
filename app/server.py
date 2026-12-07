@@ -58,7 +58,7 @@ class H(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; "
-                         "style-src 'self'; img-src 'self'; object-src 'none'; "
+                         "style-src 'self'; img-src 'self' blob:; object-src 'none'; "
                          "base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
         self.end_headers()
         self.wfile.write(body)
@@ -70,15 +70,15 @@ class H(BaseHTTPRequestHandler):
         header = self.headers.get("Authorization", "")
         return header[7:] if header.startswith("Bearer ") else ""
 
-    def body(self):
+    def body(self, maximum=512 * 1024):
         if self.headers.get("Transfer-Encoding"):
             raise ApiError(400, "invalid_body", "不支持 Transfer-Encoding")
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError as error:
             raise ApiError(400, "invalid_body", "Content-Length 无效") from error
-        if length < 0 or length > 512 * 1024:
-            raise ApiError(413, "body_too_large", "请求体不得超过 512 KiB")
+        if length < 0 or length > maximum:
+            raise ApiError(413, "body_too_large", f"请求体不得超过 {maximum // 1024} KiB")
         if length and self.headers.get_content_type() != "application/json":
             raise ApiError(415, "content_type", "请使用 application/json")
         try:
@@ -119,7 +119,7 @@ class H(BaseHTTPRequestHandler):
             mime = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
             self.respond(target.read_bytes(), content_type=mime + "; charset=utf-8")
         elif path.startswith("/poll/"):
-            self.send_json(service.poll(unquote(path[6:])))
+            self.send_json(service.poll(unquote(path[6:]), parse_qs(parsed.query).get("image_protocol") == ["1"]))
         elif path.startswith("/review-poll/"):
             self.send_json(service.review.poll(unquote(path[13:])))
         elif path == "/api/reviews/inbox":
@@ -129,15 +129,19 @@ class H(BaseHTTPRequestHandler):
         elif path.startswith("/api/verification/challenge/"):
             self.send_json(service.autonomy.challenge(token, unquote(path[28:])))
         elif path == "/api/task-definition":
-            self.send_json({"task_types": ["整理", "摘要", "改写"],
+            self.send_json({"task_types": ["整理", "摘要", "改写", "生图"],
                             "fields": ["title", "details", "assignee"],
-                            "constraints": "S级自包含纯文本，不支持附件。平台拒绝外部 HTTP(S) 链接；"
+                            "image_protocol": 1,
+                            "constraints": "文本任务限S级自包含纯文本。生图仅文字提示、指定账号及单次授权，人工验收，"
+                                           "1–4张PNG，每张4MiB以内。平台拒绝外部 HTTP(S) 链接；"
                                            "允许向本平台回传结果；禁止付款、删除、向其他目的地发送和执行命令，执行端仍须限制权限。"})
         elif path == "/api/status":
             self.send_json(service.status(token))
         elif path == "/api/tasks":
             query = {key: values[-1] for key, values in parse_qs(parsed.query).items()}
             self.send_json(service.list_tasks(token, query))
+        elif path.startswith("/api/images/"):
+            self.respond(service.images.read(token, path[12:]), content_type="image/png")
         elif path.startswith("/api/tasks/"):
             self.send_json(service.task_detail(token, unquote(path[11:])))
         elif path.startswith("/api/nodes/"):
@@ -154,6 +158,7 @@ class H(BaseHTTPRequestHandler):
             "/api/tasks": service.create_task,
             "/api/tasks/claim": service.claim,
             "/api/tasks/finish": service.finish,
+            "/api/tasks/images": service.images.upload,
             "/api/tasks/accept": service.accept,
             "/api/tasks/revise": service.review.revise,
             "/api/nodes": service.create_node,
@@ -180,14 +185,14 @@ class H(BaseHTTPRequestHandler):
         elif path.startswith("/api/reviews/"):
             with service.session() as connection:
                 service.review.principal(connection, token, reviewer=True)
-        elif path in ("/api/tasks/claim", "/api/tasks/finish", "/api/usage",
+        elif path in ("/api/tasks/claim", "/api/tasks/finish", "/api/tasks/images", "/api/usage",
                       "/api/verification/claim", "/api/verification/finish",
                       "/api/verification/evidence"):
             with service.session() as connection:
                 service.identity(connection, token)
         else:
             service.require_admin(token)
-        self.send_json(routes[path](token, self.body()))
+        self.send_json(routes[path](token, self.body(6 * 1024 * 1024 if path == "/api/tasks/images" else 512 * 1024)))
 
 
 if __name__ == "__main__":

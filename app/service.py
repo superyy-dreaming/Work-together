@@ -15,6 +15,7 @@ from app.presence import Presence, credential_key, execution_evidence
 from app.domain import ApiError, text, account_name
 from app.review import Review, contract, rule_instructions, encode
 from app.autonomy import Autonomy
+from app.images import Images, spec as image_spec, instructions as image_instructions
 
 
 @dataclass(frozen=True)
@@ -24,7 +25,8 @@ class Identity:
 
 
 TASK_SELECT = """SELECT t.*, e.attempt_id, e.executor, e.claimed AS claimed_at,
-    e.finished AS finished_at, e.epoch, e.state AS execution_state
+    e.finished AS finished_at, e.epoch, e.state AS execution_state,
+    CASE WHEN EXISTS(SELECT 1 FROM image_tasks i WHERE i.task_id=t.id) THEN 'image' ELSE 'text' END AS task_type
     FROM tasks t LEFT JOIN executions e ON e.dispatch_id=t.dispatch_id"""
 
 
@@ -38,6 +40,7 @@ class Service:
         self.presence = Presence(connection)
         self.review = Review(self)
         self.autonomy = Autonomy(self)
+        self.images = Images(self)
 
     @contextmanager
     def session(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
@@ -92,7 +95,7 @@ class Service:
         if busy or untracked:
             raise ApiError(409, "node_busy", "该账号仍有执行中或待核对的任务")
 
-    def poll(self, handle: str) -> dict:
+    def poll(self, handle: str, image_protocol=False) -> dict:
         seen = time.time()
         with self.session() as connection:
             node = connection.execute("SELECT * FROM nodes WHERE handle=?", (handle,)).fetchone()
@@ -102,12 +105,12 @@ class Service:
                 raise ApiError(404, "unknown_handle", "unknown handle")
             identity = Identity(node["account"] if node else
                                 (self.legacy_account or "__legacy_global__"), not bool(node))
-            result = self.poll_result(connection, identity)
+            result = self.poll_result(connection, identity, image_protocol)
         self.presence.record("legacy" if identity.legacy else "node",
                              identity.account, credential_key(handle), seen)
         return result
 
-    def poll_result(self, connection, identity: Identity) -> dict:
+    def poll_result(self, connection, identity: Identity, image_protocol=False) -> dict:
         """保持既有节点返回契约；观测写入不能改变此结果。"""
         try:
             self.available(connection, identity)
@@ -117,17 +120,25 @@ class Service:
             raise
         row = connection.execute(
             """SELECT * FROM tasks WHERE status='queued'
-               AND (assignee=? OR assignee IS NULL) ORDER BY created,id LIMIT 1""",
-            (identity.account,)).fetchone()
+               AND (assignee=? OR assignee IS NULL)
+               AND (NOT EXISTS(SELECT 1 FROM image_tasks i WHERE i.task_id=tasks.id)
+                 OR (? AND EXISTS(SELECT 1 FROM image_tasks i JOIN node_settings s
+                      ON s.account=tasks.assignee AND s.credential_version=i.credential_version
+                      WHERE i.task_id=tasks.id)))
+               ORDER BY created,id LIMIT 1""",
+            (identity.account, bool(image_protocol and not identity.legacy))).fetchone()
         if not row:
             return {"has_task": False, "poll_interval": 30}
+        value = self.images.get(connection, row["id"])
         return {"has_task": True, "poll_interval": 30, "dispatch_id": row["dispatch_id"],
-                "title": row["title"], "details": row["details"]}
+                "title": row["title"], "details": row["details"],
+                **({"task_type": "image", "image": value} if value else {})}
 
     def create_task(self, token: str, data: dict) -> dict:
+        image = image_spec(data)
         policy, criteria = contract(data)
         title = text(data, "title", 160)
-        details = rule_instructions(criteria) if policy == "rules" else text(data, "details", 50000)
+        details = image_instructions(image) if image else rule_instructions(criteria) if policy == "rules" else text(data, "details", 50000)
         if re.search(r"(?:https?://|www\.)", details, re.IGNORECASE):
             raise ApiError(400, "external_link", "S 级任务不允许外部链接")
         assignee = data.get("assignee") or None
@@ -143,6 +154,8 @@ class Service:
                                 dispatch_id, None, now, now))
             connection.execute("INSERT INTO task_contracts VALUES(?,?,?,?,1,1,?)",
                                (task_id, owner, policy, encode(criteria), now))
+            if image:
+                self.images.create(connection, task_id, image, assignee, owner)
             self.event(connection, "task_created", owner or "admin", task_id=task_id)
         return {"id": task_id, "dispatch_id": dispatch_id, "status": "queued"}
 
@@ -159,15 +172,20 @@ class Service:
             if execution:
                 if execution["executor"] != identity.account:
                     raise ApiError(409, "claimed_by_other", "任务已由其他账号领取")
+                if self.images.get(connection, row["id"]) and data.get("image_protocol") != 1:
+                    raise ApiError(409, "image_protocol_required", "生图领取重试须使用 image_protocol:1")
                 return {"already_claimed": True, "id": row["id"], "status": row["status"],
                         "title": row["title"], "details": row["details"],
                         "attempt_id": execution["attempt_id"], "epoch": execution["epoch"],
-                        "executor": identity.account}
+                        "executor": identity.account,
+                        **({"task_type": "image", "image": self.images.get(connection, row["id"])}
+                           if self.images.get(connection, row["id"]) else {})}
             if row["status"] != "queued":
                 raise ApiError(409, "untracked_execution", "历史执行归属待核对，不能再次领取")
             if row["assignee"] and row["assignee"] != identity.account:
                 raise ApiError(403, "wrong_assignee", "任务已指定给其他账号")
             self.available(connection, identity)
+            image_fields = self.images.guard(connection, row["id"], identity, data)
             now, attempt_id = time.time(), secrets.token_hex(16)
             changed = connection.execute(
                 "UPDATE tasks SET status='running',updated=? WHERE id=? AND status='queued'",
@@ -180,14 +198,13 @@ class Service:
             self.event(connection, "task_claimed", identity.account, task_id=row["id"])
             return {"already_claimed": False, "id": row["id"], "title": row["title"],
                     "details": row["details"], "attempt_id": attempt_id, "epoch": 1,
-                    "executor": identity.account}
+                    "executor": identity.account, **image_fields}
 
     def finish(self, token: str, data: dict) -> dict:
         dispatch_id = text(data, "dispatch_id", 128)
         result = text(data, "result", 200000, optional=True)
         if data.get("status", "pending_acceptance") != "pending_acceptance":
             raise ApiError(400, "invalid_status", "执行端只能提交待验收结果")
-        digest = hashlib.sha256(result.encode("utf-8")).hexdigest()
         with self.session(write=True) as connection:
             identity = self.identity(connection, token)
             execution = connection.execute("SELECT * FROM executions WHERE dispatch_id=?",
@@ -199,6 +216,7 @@ class Service:
             if ("attempt_id" in data and data["attempt_id"] != execution["attempt_id"]
                     or "epoch" in data and data["epoch"] != execution["epoch"]):
                 raise ApiError(409, "stale_execution", "执行代次不匹配")
+            digest = self.images.finish_digest(connection, execution, data, result)
             if execution["state"] == "completed":
                 if execution["result_digest"] != digest:
                     raise ApiError(409, "result_conflict", "已保存不同结果，拒绝覆盖")
@@ -232,6 +250,11 @@ class Service:
                 return {"ok": True}
             if row["status"] != "pending_acceptance":
                 raise ApiError(409, "state_conflict", "只有待验收任务可以验收")
+            if self.images.get(connection, task_id):
+                expected = [item["id"] for item in self.images.artifacts(connection, task_id)]
+                reviewed = data.get("reviewed_images")
+                if not isinstance(reviewed, list) or not all(isinstance(item, str) for item in reviewed) or sorted(reviewed) != sorted(expected):
+                    raise ApiError(400, "image_review_required", "请逐张核对图片后再验收")
             connection.execute("UPDATE tasks SET status='accepted',updated=? WHERE id=?",
                                (time.time(), task_id))
             self.event(connection, "task_accepted", owner or "admin", task_id=task_id)
@@ -263,6 +286,11 @@ class Service:
         result["verification"] = {"poll_url": "/api/verification/poll", "challenge_url": "/api/verification/challenge/<trial_id>",
                                   "claim_url": "/api/verification/claim", "finish_url": "/api/verification/finish",
                                   "note": "使用当前账号执行凭据，非生产任务；hook 安装方式待 Muse 端实测"}
+        result["image_generation"] = {
+            "protocol": 1, "poll_url": f"/poll/{handle}?image_protocol=1",
+            "upload_url": "/api/tasks/images", "claim_url": "/api/tasks/claim", "finish_url": "/api/tasks/finish",
+            "note": "可选接入：仅在完成生图适配与本次任务授权后使用此轮询地址。领取须传 image_protocol:1；"
+                    "图片上传和完成必须带 attempt_id、epoch。不会自动安装 hook，也不代表生图自主资格通过。"}
         result["install_instruction"] = result["step1"] + "\n\n" + result["step2"]
         return result
 
@@ -464,7 +492,9 @@ class Service:
             executions = [dict(item) for item in connection.execute(
                 "SELECT * FROM executions WHERE task_id=? ORDER BY epoch", (task_id,))]
             return {"task": self.task_dict(row), "events": events, "executions": executions,
-                    "review": self.review.view(connection, task_id)}
+                    "review": self.review.view(connection, task_id),
+                    "image": self.images.get(connection, task_id),
+                    "artifacts": self.images.artifacts(connection, task_id)}
 
     def publisher_status(self, token):
         with self.session() as c:
