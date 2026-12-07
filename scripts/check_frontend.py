@@ -1,4 +1,4 @@
-"""用显式 ES module 模式检查前端语法；Node 仅在开发/打包时需要。"""
+"""检查前端 ES module 语法并运行 Node 内置测试；仅在开发/打包时需要。"""
 from pathlib import Path
 import shutil
 import subprocess

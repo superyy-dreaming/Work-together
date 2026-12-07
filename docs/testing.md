@@ -8,7 +8,7 @@ python3 scripts/check.py --report .local/reports/result.json
 python3 scripts/check_frontend.py
 ```
 
-`check.py` 可用 `--suite baseline|regressions|reliability|tooling`；默认全部执行，拒绝空组、skip 和 expectedFailure。Node.js 仅用于显式 ES module 语法检查，服务器仍为纯 Python。
+`check.py` 可用 `--suite baseline|regressions|reliability|tooling`；默认全部执行，拒绝空组、skip 和 expectedFailure。Node.js 仅用于开发机前端检查，服务器仍为纯 Python。
 
 `check_frontend.py` 同时执行 `tests/frontend/*.test.mjs`，使用 Node 内置测试模块验证完整配置、账号隔离、地址及剪贴板成功/失败语义。正式打包会运行这组检查；生产不需要 Node.js。
 
