@@ -6,9 +6,11 @@ from pathlib import Path
 import sqlite3
 import threading
 import time
+from unittest.mock import patch
 
 from scripts.common import load_app
 from tests.support import HTTPCase
+from app.presence import credential_key
 
 
 class ReliabilityTests(HTTPCase):
@@ -223,3 +225,112 @@ class ReliabilityTests(HTTPCase):
         for path in ("/static/../service.py", "/static/%2e%2e/server.py",
                      "/static/.env", "/static/icons/._home.svg"):
             self.assertEqual(self.request("GET", path)[0], 404)
+
+
+class ContactTests(HTTPCase):
+    def node_status(self):
+        status, result = self.request("GET", "/api/status", token=self.admin)
+        self.assertEqual(status, 200)
+        return result["nodes"][0]
+
+    def test_configuration_and_admin_reads_do_not_establish_contact(self):
+        worker = self.node()
+        self.request("GET", "/api/nodes/worker%40example.invalid", token=self.admin)
+        self.assertEqual(self.node_status()["contact"]["state"], "never")
+        self.assertEqual(self.request("GET", "/poll/invalid")[0], 404)
+        data = self.node_status()
+        self.assertEqual(data["contact"]["poll_count"], 0)
+        self.assertNotIn(worker["poll_handle"], str(data))
+        self.assertNotIn(worker["exec_token"], str(data))
+        self.assertNotIn(credential_key(worker["poll_handle"]), str(data))
+
+    def test_valid_poll_is_recorded_when_empty_paused_or_busy(self):
+        worker = self.node()
+        path = "/poll/" + worker["poll_handle"]
+        self.assertEqual(self.request("GET", path), (200, {"has_task": False, "poll_interval": 30}))
+        task = self.task()
+        self.claim(task, worker["exec_token"])
+        self.assertFalse(self.request("GET", path)[1]["has_task"])
+        self.request("POST", "/api/nodes/toggle", {"account": worker["account"], "accept_on": 0}, self.admin)
+        self.assertFalse(self.request("GET", path)[1]["has_task"])
+        data = self.node_status()
+        self.assertEqual(data["contact"]["poll_count"], 3)
+        self.assertEqual(data["contact"]["state"], "recent")
+        self.assertEqual(data["accept_on"], 0)
+        self.assertEqual(data["running_count"], 1)
+
+    def test_observation_error_does_not_break_poll_and_recovers(self):
+        worker, task = self.node(), self.task()
+        with patch.object(self.app.service.presence, "connection", side_effect=sqlite3.OperationalError("locked")):
+            with self.assertLogs("app.presence", level="WARNING") as logs:
+                status, result = self.request("GET", "/poll/" + worker["poll_handle"])
+            self.assertNotIn(worker["poll_handle"], str(logs.output))
+            self.assertEqual(status, 200)
+            self.assertEqual(result["dispatch_id"], task["dispatch_id"])
+        self.assertEqual(self.node_status()["contact"]["state"], "unavailable")
+        self.request("GET", "/poll/" + worker["poll_handle"])
+        self.assertEqual(self.node_status()["contact"]["state"], "recent")
+        self.assertEqual(self.task_state(task)["status"], "queued")
+
+    def test_observation_does_not_wait_for_business_write_lock(self):
+        worker = self.node()
+        with self.app.service.session(write=True):
+            with self.assertLogs("app.presence", level="WARNING"):
+                self.assertEqual(self.request("GET", "/poll/" + worker["poll_handle"])[0], 200)
+        self.assertEqual(self.node_status()["contact"]["state"], "unavailable")
+
+    def test_rotation_and_late_old_observation_do_not_verify_new_credentials(self):
+        worker = self.node()
+        self.request("GET", "/poll/" + worker["poll_handle"])
+        status, fresh = self.request("POST", "/api/nodes/rotate",
+            {"account": worker["account"], "credential_version": 1, "confirm": True}, self.admin)
+        self.assertEqual(status, 200)
+        self.app.service.presence.record("node", worker["account"], credential_key(worker["poll_handle"]), time.time())
+        self.assertEqual(self.node_status()["contact"]["state"], "never")
+        self.assertEqual(self.request("GET", "/poll/" + worker["poll_handle"])[0], 404)
+        self.request("GET", "/poll/" + fresh["poll_handle"])
+        self.assertEqual(self.node_status()["contact"]["poll_count"], 1)
+
+    def test_expired_observation_never_releases_execution_or_changes_switch(self):
+        worker, task = self.node(), self.task()
+        self.claim(task, worker["exec_token"])
+        self.app.service.presence.record("node", worker["account"], credential_key(worker["poll_handle"]), time.time() - 181)
+        data = self.node_status()
+        self.assertEqual(data["contact"]["state"], "stale")
+        self.assertEqual((data["running_count"], data["accept_on"]), (1, 1))
+        self.assertEqual(self.task_state(task)["status"], "running")
+
+    def test_real_execution_evidence_links_same_result_and_acceptance(self):
+        worker, task = self.node(), self.task()
+        self.assertIsNone(self.node_status()["execution_evidence"]["last_claim"])
+        self.claim(task, worker["exec_token"])
+        self.assertEqual(self.node_status()["execution_evidence"]["last_claim"]["task_id"], task["id"])
+        self.assertIsNone(self.node_status()["execution_evidence"]["last_completed"])
+        self.finish(task, worker["exec_token"])
+        self.assertIsNone(self.node_status()["execution_evidence"]["last_completed"]["accepted_at"])
+        self.request("POST", "/api/tasks/accept", {"id": task["id"]}, self.admin)
+        completed = self.node_status()["execution_evidence"]["last_completed"]
+        self.assertEqual(completed["task_id"], task["id"])
+        self.assertLessEqual(completed["claimed"], completed["finished"])
+        self.assertLessEqual(completed["finished"], completed["accepted_at"])
+        self.assertEqual(self.node_status()["contact"]["state"], "never")
+
+    def test_legacy_poll_is_separate_even_when_explicitly_mapped(self):
+        worker = self.node()
+        mapped = load_app(Path(self.app.DB), self.admin, self.handle, legacy_account=worker["account"])
+        mapped.service.poll(self.handle)
+        result = mapped.service.status(self.admin)
+        self.assertEqual(result["nodes"][0]["contact"]["state"], "never")
+        self.assertEqual(result["legacy_connection"]["contact"]["state"], "recent")
+        self.assertEqual(result["legacy_connection"]["account"], worker["account"])
+
+    def test_observation_survives_restart_and_concurrent_polls(self):
+        worker = self.node()
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            # 同进程观测串行化，避免与自身写入竞争。
+            results = list(pool.map(lambda _: self.request("GET", "/poll/" + worker["poll_handle"]), range(3)))
+        self.assertTrue(all(status == 200 for status, _ in results))
+        restarted = load_app(Path(self.app.DB), self.admin, self.handle)
+        data = restarted.service.status(self.admin)["nodes"][0]["contact"]
+        self.assertEqual(data["poll_count"], 3)
+        self.assertEqual(data["state"], "recent")

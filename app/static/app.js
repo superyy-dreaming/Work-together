@@ -14,6 +14,7 @@ const state = {
   view: 'overview', model: null, taskData: null, detail: null,
   filters: { q: '', draft: '', status: '', assignee: '', page: 1 },
   busy: new Set(), listLoading: false, refreshing: false,
+  refreshError: false,
   credentials: null, selectedAccount: '', revealed: false, credentialCopy: null,
   nodeDraft: { account: '', mode: 'reminder' }, nodeError: '',
 };
@@ -53,8 +54,10 @@ function render() {
       else link.removeAttribute('aria-current');
     }
   });
-  $('connection-state').className = `connection-state${connected ? ' connected' : ''}`;
-  $('connection-state').replaceChildren(h('span', { class: 'status-dot' }), connected ? '已连接' : '未连接');
+  $('connection-state').className = `connection-state${connected && !state.refreshError ? ' connected' : ''}`;
+  $('connection-state').replaceChildren(h('span', { class: 'status-dot' }),
+    !connected ? '管理界面未连接' : state.refreshError ? '管理数据刷新失败' : '管理界面已连接');
+  $('connection-state').title = '仅表示管理界面能否读取数据。Muse 联系状态请查看账号中心或接入与设置。';
   $('connection-button').textContent = connected ? '断开连接' : '连接平台';
   $('refresh').disabled = !connected || state.refreshing;
   $('refresh').setAttribute('aria-label', state.refreshing ? '正在刷新' : '刷新数据');
@@ -62,12 +65,12 @@ function render() {
   $('nav-pending').hidden = !connected || !state.model.summary.pending_acceptance;
   $('nav-pending').textContent = connected ? state.model.summary.pending_acceptance : '';
   $('environment-label').textContent = state.model?.environment === 'development' ? '本地开发 · 合成数据' : '公司账号协作';
-  $('last-updated').textContent = connected ? `数据更新于 ${dateText(state.model.updated_at)}` : '连接平台后查看团队任务';
+  $('last-updated').textContent = connected ? `数据更新于 ${dateText(state.model.updated_at)} · 空闲时每 30 秒刷新` : '连接平台后查看团队任务';
   $('content').setAttribute('aria-busy', String(state.refreshing));
   const content = !connected ? disconnected() : ({
-    overview: () => overview(state.model),
+    overview: () => overview(state.model, state.refreshError),
     tasks: () => tasks(state),
-    accounts: () => accounts(state.model, state.busy),
+    accounts: () => accounts(state.model, state.busy, state.refreshError),
     settings: () => settings(state),
   })[state.view]();
   $('content').replaceChildren(content);
@@ -79,7 +82,7 @@ function disconnect(showMessage = true) {
   detailRequest += 1;
   refreshRequest += 1;
   setToken('');
-  Object.assign(state, { model: null, taskData: null, detail: null, credentials: null, credentialCopy: null, revealed: false, refreshing: false, listLoading: false });
+  Object.assign(state, { model: null, taskData: null, detail: null, credentials: null, credentialCopy: null, revealed: false, refreshing: false, refreshError: false, listLoading: false });
   state.busy.clear();
   document.querySelectorAll('dialog[open]').forEach((dialog) => dialog.close());
   $('admin-token').value = '';
@@ -95,6 +98,7 @@ function report(error) {
   }
 }
 async function refresh() {
+  if (state.refreshing) return;
   const current = session;
   const requestId = ++refreshRequest;
   state.refreshing = true;
@@ -103,11 +107,15 @@ async function refresh() {
     const model = await request('/api/status');
     if (current !== session || requestId !== refreshRequest) return;
     state.model = model;
+    state.refreshError = false;
     notice();
     if (state.view === 'tasks') await loadTasks();
     if (state.detail) await loadDetail(state.detail.task.id, false);
   } catch (error) {
-    if (current === session && requestId === refreshRequest) report(error);
+    if (current === session && requestId === refreshRequest) {
+      state.refreshError = true;
+      report(error);
+    }
   } finally {
     if (current === session && requestId === refreshRequest) {
       state.refreshing = false;
@@ -214,6 +222,7 @@ $('connect-form').addEventListener('submit', async (event) => {
     const model = await request('/api/status');
     if (current !== session) return;
     state.model = model;
+    state.refreshError = false;
     $('admin-token').value = '';
     $('connect-dialog').close();
     notice();
@@ -333,6 +342,13 @@ document.addEventListener('click', async (event) => {
   try {
     switch (target.dataset.action) {
       case 'connect': openConnect(); break;
+      case 'refresh': await refresh(); break;
+      case 'connection':
+        navigate('settings');
+        state.selectedAccount = target.dataset.account;
+        render();
+        $('credential-account')?.focus();
+        break;
       case 'view': navigate(target.dataset.view); break;
       case 'filter':
         Object.assign(state.filters, { status: target.dataset.status, q: '', draft: '', assignee: '', page: 1 });
@@ -446,3 +462,11 @@ window.addEventListener('hashchange', () => {
   if (location.hash !== '#main') navigate(location.hash.slice(1));
 });
 navigate(location.hash.slice(1));
+setInterval(() => {
+  // 自动刷新仅在可见、空闲且未编辑/复制时运行，避免清除输入选区或展开的凭据。
+  if (!state.model || state.refreshing || state.busy.size || state.view === 'tasks'
+      || document.hidden || document.querySelector('dialog[open], .manual-copy[open], .legacy-evidence[open]')
+      || document.activeElement?.matches('input,textarea,select')
+      || !window.getSelection()?.isCollapsed) return;
+  refresh();
+}, 30000);

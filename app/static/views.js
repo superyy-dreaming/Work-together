@@ -1,4 +1,5 @@
 import { h, icon, button, badge, heading, taskRows, empty, activity, field, accountLabel, dateText, modeNames, statusNames } from './ui.js';
+import { contactBadge, contactTime, connectionEvidence, legacyEvidence } from './node-contact.js';
 
 function metric(label, value, iconName, suffix) {
   return h('div', { class: 'metric' }, h('div', { class: 'metric-label' }, icon(iconName), label),
@@ -18,7 +19,7 @@ export function disconnected() {
         h('span', {}, icon('people'), '管理执行账号'),
         h('span', {}, icon('check'), '核对并验收结果'))));
 }
-export function overview(model) {
+export function overview(model, stale = false) {
   const active = model.nodes.filter((node) => node.accept_on).length;
   const summary = h('div', { class: 'summary', 'aria-label': '全部任务统计' },
     metric('待领取', model.summary.queued, 'checklist', '项任务'),
@@ -38,9 +39,11 @@ export function overview(model) {
       h('div', { class: 'account-compact' }, h('span', { class: 'avatar' }, node.account.slice(0, 1)),
         h('div', { class: 'account-info' }, h('div', { class: 'account-name' }, node.account),
           h('p', { class: 'muted' }, modeNames[node.mode] || '模式未确认')),
-        h('span', { class: 'account-availability' }, !node.accept_on ? '已暂停' : node.running_count ? '执行中' : node.untracked_count ? '待核对' : '可接单')))
+        h('div', { class: 'account-connection' }, contactBadge(node.contact, stale),
+          h('span', { class: 'account-availability' }, !node.accept_on ? '接单暂停' : node.running_count ? '执行中' : node.untracked_count ? '执行待核对' : '接单开启'))))
       : empty('还没有执行账号', '在接入与设置中添加账号。', 'people')),
-    h('p', { class: 'side-caption' }, '暂停接单只影响新任务，已领取任务继续执行。'));
+    h('p', { class: 'side-caption' }, '接单开启不代表 Muse 已连上。联系状态根据最近轮询判断。'),
+    legacyEvidence(model, stale));
   return h('div', {}, summary, attention,
     h('div', { class: 'overview-grid' },
       h('div', { class: 'overview-main' },
@@ -113,19 +116,27 @@ export function tasks(state) {
     detail(state.detail, state.busy));
 }
 
-export function accounts(model, busy) {
+export function accounts(model, busy, stale = false) {
   const usage = new Map(model.usage.map((item) => [item.account, item]));
-  if (!model.nodes.length) return h('div', { class: 'surface' }, empty('还没有接入账号', '先接入一个提醒模式账号，完成授权与联调。', 'people',
-    button('接入账号', 'view', { 'data-view': 'settings', class: 'button button-primary' })));
+  if (!model.nodes.length) return h('div', {},
+    h('div', { class: 'surface' }, empty('还没有接入账号', '先接入一个提醒模式账号，完成授权与联调。', 'people',
+      button('接入账号', 'view', { 'data-view': 'settings', class: 'button button-primary' }))),
+    legacyEvidence(model, stale));
   return h('section', {},
+    h('p', { class: 'connection-guide' }, '先看 Muse 联系，再看任务证据。接单开关只决定是否允许领取新任务。',
+      h('span', { class: 'usage-caption' }, `以下状态截至 ${contactTime(model.updated_at)}；最近有联系表示 3 分钟内收到有效轮询。`)),
     h('div', { class: 'surface' }, h('table', { class: 'table account-table', 'aria-label': '执行账号与用量' },
-      h('thead', {}, h('tr', {}, ['账号', '接单状态', '执行占用', '用量', '操作'].map((title, index) =>
-        h('th', { scope: 'col', class: index === 2 ? 'optional-column' : '' }, title)))),
+      h('thead', {}, h('tr', {}, ['账号', 'Muse 联系', '接单状态', '执行占用', '用量', '操作'].map((title, index) =>
+        h('th', { scope: 'col', class: index === 3 ? 'optional-column' : '' }, title)))),
       h('tbody', {}, model.nodes.map((node) => {
         const value = usage.get(node.account);
         const known = value && typeof value.pct === 'number' && value.pct >= 0 && value.pct <= 100;
         return h('tr', {},
           h('td', {}, h('div', { class: 'account-name' }, node.account), h('div', { class: 'small' }, modeNames[node.mode] || '模式未确认')),
+          h('td', { 'data-label': 'Muse 联系' }, contactBadge(node.contact, stale),
+            h('span', { class: 'usage-caption' }, `最近轮询：${contactTime(node.contact?.last_poll_at)}`),
+            button('查看接入状态', 'connection', { class: 'text-button', 'data-account': node.account,
+              'aria-label': `查看 ${node.account} 的接入状态` })),
           h('td', { 'data-label': '接单' }, h('span', { class: 'badge' }, node.accept_on ? '接单开启' : '已暂停')),
           h('td', { class: 'optional-column', 'data-label': '执行' }, node.untracked_count ? '历史执行待核对' : node.running_count ? `${node.running_count} 项执行中` : '当前无执行'),
           h('td', { 'data-label': '用量' }, h('span', { class: 'usage-value' }, known ? `${value.pct}%` : '未上报'),
@@ -134,7 +145,8 @@ export function accounts(model, busy) {
           h('td', {}, button(busy.has(`toggle:${node.account}`) ? '正在更新…' : node.accept_on ? '暂停接单' : '恢复接单', 'toggle',
             { class: 'button button-small', 'data-account': node.account, 'data-enabled': node.accept_on ? '0' : '1', disabled: busy.has(`toggle:${node.account}`) })));
       })))),
-    h('p', { class: 'side-caption' }, '用量是上次上报值，不代表实时余额。暂停仅阻止新领取，不取消正在执行的任务。'));
+    h('p', { class: 'side-caption' }, '用量是上次上报值，不代表实时余额。暂停仅阻止新领取，不取消正在执行的任务。'),
+    legacyEvidence(model, stale));
 }
 
 export function settings(state) {
@@ -152,6 +164,7 @@ export function settings(state) {
     h('ol', { class: 'instruction-list' }, h('li', {}, '核对公司账号归属与执行边界。'), h('li', {}, '先完成一次测试任务的领取、回传与验收。'),
       h('li', {}, '自主模式正常运行必须零批准卡、零主人介入。')));
   const credentials = state.credentials;
+  const selectedNode = state.model.nodes.find((node) => node.account === state.selectedAccount);
   const copying = Boolean(state.credentialCopy?.pending);
   const copyFeedback = state.credentialCopy;
   const credentialField = (label, name, value) => field(label,
@@ -159,11 +172,16 @@ export function settings(state) {
       h('input', { id: `${name}-value`, type: state.revealed ? 'text' : 'password', value, readOnly: true, 'aria-label': label, autocomplete: 'off' }),
       button('复制', 'copy', { class: 'button button-small', 'data-field': name,
         disabled: copying, 'aria-label': `复制${label}` }, 'copy')));
-  const existing = h('section', { class: 'surface panel-body' }, h('h2', {}, '查看已有配置'),
-    h('p', { class: 'muted' }, '查看不会更换凭据，也不会中断现有节点。'),
+  const existing = h('section', { class: 'surface panel-body' }, h('h2', {}, '接入状态与配置'),
+    h('p', { class: 'muted' }, '选择账号即可查看 Muse 联系证据。查看配置不会更换凭据。'),
     field('选择账号', h('select', { id: 'credential-account', value: state.selectedAccount },
       h('option', { value: '' }, '请选择执行账号'), state.model.nodes.map((node) => h('option',
         { value: node.account, selected: node.account === state.selectedAccount }, node.account)))),
+    selectedNode ? connectionEvidence(selectedNode, state.refreshError) : null,
+    h('div', { class: 'connection-refresh' },
+      button(state.refreshing ? '正在刷新…' : '刷新接入状态', 'refresh',
+        { class: 'button', disabled: state.refreshing }, 'sync'),
+      h('span', { class: 'field-help' }, `状态截至 ${contactTime(state.model.updated_at)}`)),
     button(state.busy.has('credentials') ? '正在读取…' : '查看接入配置', 'credentials',
       { class: 'button', disabled: !state.selectedAccount || state.busy.has('credentials') }, 'key'),
     credentials ? h('div', { class: 'credential-box' },
@@ -189,5 +207,9 @@ export function settings(state) {
       h('div', { class: 'credential-actions' }, h('span', { class: 'muted' }, `凭据版本 ${credentials.credential_version}`),
         button('轮换凭据', 'rotate', { class: 'text-button text-danger' })))
       : h('p', { class: 'side-caption' }, '凭据仅在当前页面显示，离开此页后清除。'));
-  return h('div', { class: 'settings-grid' }, create, existing);
+  return h('div', {},
+    h('p', { class: 'connection-guide' }, '如何判断已连上：收到轮询 → 出现领取记录 → 回传结果并验收。',
+      h('span', { class: 'usage-caption' }, '配置创建成功和接单开启都不代表已连接。确认自主运行还需在 Muse 侧核实授权及批准卡。'),
+      h('span', { class: 'usage-caption' }, `轮询记录自 ${contactTime(state.model.contact_tracking_since)} 启用，不补造此前记录。`)),
+    h('div', { class: 'settings-grid' }, existing, create), legacyEvidence(state.model, state.refreshError));
 }

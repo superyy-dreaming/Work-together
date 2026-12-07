@@ -9,6 +9,7 @@ import secrets
 import sqlite3
 import time
 from typing import Callable, Iterator
+from app.presence import Presence, credential_key, execution_evidence
 
 
 class ApiError(Exception):
@@ -52,6 +53,7 @@ class Service:
         self.admin_token = admin_token
         self.poll_handle = poll_handle
         self.legacy_account = legacy_account
+        self.presence = Presence(connection)
 
     @contextmanager
     def session(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
@@ -106,6 +108,7 @@ class Service:
             raise ApiError(409, "node_busy", "该账号仍有执行中或待核对的任务")
 
     def poll(self, handle: str) -> dict:
+        seen = time.time()
         with self.session() as connection:
             node = connection.execute("SELECT * FROM nodes WHERE handle=?", (handle,)).fetchone()
             legacy = bool(handle and self.poll_handle
@@ -114,20 +117,27 @@ class Service:
                 raise ApiError(404, "unknown_handle", "unknown handle")
             identity = Identity(node["account"] if node else
                                 (self.legacy_account or "__legacy_global__"), not bool(node))
-            try:
-                self.available(connection, identity)
-            except ApiError as error:
-                if error.code in ("node_paused", "node_busy"):
-                    return {"has_task": False, "poll_interval": 30}
-                raise
-            row = connection.execute(
-                """SELECT * FROM tasks WHERE status='queued'
-                   AND (assignee=? OR assignee IS NULL) ORDER BY created,id LIMIT 1""",
-                (identity.account,)).fetchone()
-            if not row:
+            result = self.poll_result(connection, identity)
+        self.presence.record("legacy" if identity.legacy else "node",
+                             identity.account, credential_key(handle), seen)
+        return result
+
+    def poll_result(self, connection, identity: Identity) -> dict:
+        """保持既有节点返回契约；观测写入不能改变此结果。"""
+        try:
+            self.available(connection, identity)
+        except ApiError as error:
+            if error.code in ("node_paused", "node_busy"):
                 return {"has_task": False, "poll_interval": 30}
-            return {"has_task": True, "poll_interval": 30, "dispatch_id": row["dispatch_id"],
-                    "title": row["title"], "details": row["details"]}
+            raise
+        row = connection.execute(
+            """SELECT * FROM tasks WHERE status='queued'
+               AND (assignee=? OR assignee IS NULL) ORDER BY created,id LIMIT 1""",
+            (identity.account,)).fetchone()
+        if not row:
+            return {"has_task": False, "poll_interval": 30}
+        return {"has_task": True, "poll_interval": 30, "dispatch_id": row["dispatch_id"],
+                "title": row["title"], "details": row["details"]}
 
     def create_task(self, token: str, data: dict) -> dict:
         self.require_admin(token)
@@ -350,6 +360,7 @@ class Service:
 
     def status(self, token: str) -> dict:
         self.require_admin(token)
+        now = time.time()
         with self.session() as connection:
             tasks = [self.task_dict(row) for row in connection.execute(
                 TASK_SELECT + " ORDER BY t.created DESC,t.id DESC LIMIT 50")]
@@ -362,7 +373,7 @@ class Service:
                    ON e.dispatch_id=t.dispatch_id
                    WHERE t.status='running' AND e.attempt_id IS NULL""").fetchone()[0]
             nodes = [dict(row) for row in connection.execute(
-                """SELECT n.account,n.accept_on,n.created,COALESCE(s.mode,'unknown') AS mode,
+                """SELECT n.account,n.handle,n.accept_on,n.created,COALESCE(s.mode,'unknown') AS mode,
                    COALESCE(s.credential_version,1) AS credential_version,
                    (SELECT COUNT(*) FROM executions e
                     WHERE e.executor=n.account AND e.state='running') AS running_count,
@@ -371,6 +382,20 @@ class Service:
                     AS untracked_count
                    FROM nodes n LEFT JOIN node_settings s ON s.account=n.account
                    ORDER BY n.created,n.account""")]
+            for node in nodes:
+                key = credential_key(node.pop("handle"))
+                node["contact"] = self.presence.snapshot(connection, "node", node["account"], key, now)
+                node["execution_evidence"] = execution_evidence(connection, node["account"])
+            legacy = None
+            if self.poll_handle:
+                account = self.legacy_account or "__legacy_global__"
+                legacy = {"account": account, "mapped": bool(self.legacy_account),
+                          "contact": self.presence.snapshot(
+                              connection, "legacy", account, credential_key(self.poll_handle), now),
+                          "execution_evidence": execution_evidence(connection, account)}
+            tracking_since = connection.execute(
+                "SELECT strftime('%s',applied_at) FROM schema_migrations WHERE version=2"
+            ).fetchone()[0]
             usage = [dict(row) for row in connection.execute(
                 """SELECT u.*,COALESCE(m.source,'unknown') AS source FROM usage u
                    LEFT JOIN usage_meta m ON m.account=u.account""")]
@@ -382,7 +407,8 @@ class Service:
                 """SELECT e.*,t.title FROM events e LEFT JOIN tasks t ON t.id=e.task_id
                    ORDER BY e.id DESC LIMIT 8""")]
             return {"tasks": tasks, "nodes": nodes, "usage": usage, "summary": summary,
-                    "focus": focus, "events": events, "updated_at": time.time(),
+                    "focus": focus, "events": events, "updated_at": now,
+                    "contact_tracking_since": float(tracking_since), "legacy_connection": legacy,
                     "legacy_mapped": bool(self.legacy_account)}
 
     def list_tasks(self, token: str, query: dict) -> dict:

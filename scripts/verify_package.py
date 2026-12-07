@@ -95,6 +95,13 @@ def smoke(directory: Path) -> None:
                 raise RuntimeError("首页内容异常")
             worker = request("/api/nodes", {"account": "package-smoke@example.invalid"})
             task = request("/api/tasks", {"title": "发布包测试", "details": "只整理合成文本"})
+            if request("/api/status")["nodes"][0]["contact"]["state"] != "never":
+                raise RuntimeError("配置创建被误记为节点联系")
+            polled = request(worker["poll_url"], auth="")
+            if not polled["has_task"] or polled["dispatch_id"] != task["dispatch_id"]:
+                raise RuntimeError("轮询协议异常")
+            if request("/api/status")["nodes"][0]["contact"]["state"] != "recent":
+                raise RuntimeError("轮询联系证据未保存")
             claim = request("/api/tasks/claim", {"dispatch_id": task["dispatch_id"]}, worker["exec_token"])
             if claim["already_claimed"]:
                 raise RuntimeError("首次领取异常")
@@ -106,6 +113,9 @@ def smoke(directory: Path) -> None:
             request("/api/tasks/accept", {"id": task["id"]})
             if request("/api/tasks/" + task["id"])["task"]["status"] != "accepted":
                 raise RuntimeError("验收状态异常")
+            evidence = request("/api/status")["nodes"][0]["execution_evidence"]["last_completed"]
+            if evidence["task_id"] != task["id"] or not evidence["accepted_at"]:
+                raise RuntimeError("领取回传与验收证据异常")
         finally:
             process.terminate()
             try:

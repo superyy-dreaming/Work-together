@@ -34,6 +34,11 @@ SCHEMA = (
     """CREATE TABLE IF NOT EXISTS schema_migrations(
         version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)""",
     """INSERT OR IGNORE INTO schema_migrations VALUES(1, datetime('now'))""",
+    """CREATE TABLE IF NOT EXISTS poll_observations(
+        source TEXT NOT NULL, account TEXT NOT NULL, credential_key TEXT NOT NULL,
+        first_seen REAL NOT NULL, last_seen REAL NOT NULL, poll_count INTEGER NOT NULL,
+        PRIMARY KEY(source,account,credential_key))""",
+    """INSERT OR IGNORE INTO schema_migrations VALUES(2, datetime('now'))""",
 )
 
 
